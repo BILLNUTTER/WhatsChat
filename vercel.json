@@ -1,0 +1,17 @@
+{
+  "buildCommand": "pnpm --filter @workspace/api-server run build:vercel && pnpm --filter @workspace/chat-app run build:vercel",
+  "outputDirectory": "artifacts/chat-app/dist/public",
+  "installCommand": "pnpm install",
+  "functions": {
+    "api/__dispatch.js": {
+      "includeFiles": "artifacts/api-server/dist/vercel/**"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/api/:path((?!__dispatch(?:/|$)).*)",
+      "destination": "/api/__dispatch?__whatschat_api_route=:path"
+    },
+    { "source": "/((?!api(?:/|$)).*)", "destination": "/index.html" }
+  ]
+}

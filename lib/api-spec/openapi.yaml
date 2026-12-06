@@ -1,0 +1,761 @@
+openapi: 3.1.0
+info:
+  # Do not change the title, if the title changes, the import paths will be broken
+  title: Api
+  version: 0.1.0
+  description: API specification
+servers:
+  - url: /api
+    description: Base API path
+tags:
+  - name: health
+    description: Health operations
+  - name: profiles
+    description: Public user profiles
+  - name: people
+    description: Contacts and friend requests
+  - name: admin
+    description: Protected administrator operations
+  - name: notifications
+    description: Read-only system notices
+  - name: conversations
+    description: Conversation data
+paths:
+  /healthz:
+    get:
+      operationId: healthCheck
+      tags: [health]
+      summary: Health check
+      description: Returns server health status
+      responses:
+        "200":
+          description: Healthy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthStatus"
+  /users/by-username/{username}:
+    get:
+      operationId: getPublicProfileByUsername
+      tags: [profiles]
+      summary: Get a public profile by username
+      parameters:
+        - name: username
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Public profile
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicProfile"
+        "404":
+          description: User not found
+  /messages/unread-counts:
+    get:
+      operationId: getUnreadMessageCounts
+      tags: [conversations]
+      summary: Get unread message counts for the authenticated user
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Unread counts grouped by conversation
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/UnreadMessageCount"
+        "401":
+          description: Invalid session
+  /admin/auth/login:
+    post:
+      operationId: adminLogin
+      tags: [admin]
+      summary: Sign in to the protected administrator dashboard
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminLoginInput"
+      responses:
+        "200":
+          description: Administrator session
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminSession"
+        "401":
+          description: Invalid credentials
+        "503":
+          description: Admin credentials are not configured
+  /admin/users:
+    get:
+      operationId: getAdminUsers
+      tags: [admin]
+      summary: List public profile details for all users
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: User directory for administration
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/AdminUser"
+        "401":
+          description: Invalid administrator session
+  /admin/notifications:
+    post:
+      operationId: sendAdminNotification
+      tags: [admin]
+      summary: Send a one-way update or warning to all users or one user
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminNotificationInput"
+      responses:
+        "201":
+          description: Notice delivered to the selected audience
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminSendResult"
+        "400":
+          description: Invalid notification
+        "401":
+          description: Invalid administrator session
+        "404":
+          description: User not found
+  /admin/notification-replies:
+    get:
+      operationId: getAdminNotificationReplies
+      tags: [admin]
+      summary: List private responses to reply-enabled notices
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Notice responses
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/AdminNotificationReply"
+        "401":
+          description: Invalid administrator session
+  /profile:
+    patch:
+      operationId: updateMyProfile
+      tags: [profile]
+      summary: Update the signed-in user's profile details and picture
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProfileUpdateInput"
+      responses:
+        "200":
+          description: Profile updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProfileUpdateResult"
+        "400":
+          description: Invalid profile data
+        "401":
+          description: Invalid session
+        "409":
+          description: Username is already taken
+  /friend-requests:
+    get:
+      operationId: getIncomingFriendRequests
+      tags: [people]
+      summary: List incoming friend requests for the signed-in user
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Incoming friend requests
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/PublicProfile"
+        "401":
+          description: Invalid session
+  /contacts:
+    get:
+      operationId: getMyContacts
+      tags: [people]
+      summary: List mutually accepted contacts for the signed-in user
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Contacts where both users accepted the relationship
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/PublicProfile"
+        "401":
+          description: Invalid session
+        "503":
+          description: User data is unavailable
+  /friend-requests/{userId}:
+    post:
+      operationId: sendFriendRequest
+      tags: [people]
+      summary: Send a friend request to a user
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Request sent or user is already a contact
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FriendRequestResult"
+        "401":
+          description: Invalid session
+        "404":
+          description: User not found
+        "409":
+          description: Request cannot be sent
+    delete:
+      operationId: declineOrCancelFriendRequest
+      tags: [people]
+      summary: Decline an incoming request or cancel an outgoing request
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Request removed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FriendRequestResult"
+        "401":
+          description: Invalid session
+        "404":
+          description: Request not found
+  /friend-requests/{userId}/accept:
+    post:
+      operationId: acceptFriendRequest
+      tags: [people]
+      summary: Accept an incoming friend request
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Contact relationship established
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FriendRequestResult"
+        "401":
+          description: Invalid session
+        "404":
+          description: Incoming request not found
+  /admin/chats:
+    get:
+      operationId: getAdminChats
+      tags: [admin]
+      summary: List WhatsChat message deliveries and delivery status
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Admin chat threads
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/AdminChatThread"
+        "401":
+          description: Invalid administrator session
+    post:
+      operationId: sendAdminChat
+      tags: [admin]
+      summary: Send a one-way WhatsChat message to all users or one user
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminChatInput"
+      responses:
+        "201":
+          description: Private threads created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminChatSendResult"
+        "400":
+          description: Invalid admin chat
+        "401":
+          description: Invalid administrator session
+        "404":
+          description: User not found
+  /admin/chats/{id}/messages:
+    get:
+      operationId: getAdminChatMessages
+      tags: [admin]
+      summary: Read messages in an admin chat thread
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Thread messages
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/AdminChatMessage"
+        "401":
+          description: Invalid administrator session
+        "404":
+          description: Thread not found
+    post:
+      operationId: sendAdminChatMessage
+      tags: [admin]
+      summary: Reply to a user in an admin chat
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminChatMessageInput"
+      responses:
+        "201":
+          description: Reply sent
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminChatMessage"
+        "400":
+          description: Invalid reply
+        "401":
+          description: Invalid administrator session
+        "404":
+          description: Thread not found
+  /admin/chats/{id}/read:
+    patch:
+      operationId: markAdminChatRead
+      tags: [admin]
+      summary: Mark user responses in a thread as reviewed
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Read state updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminChatReadResult"
+        "401":
+          description: Invalid administrator session
+        "404":
+          description: Thread not found
+  /admin-chats:
+    get:
+      operationId: getMyAdminChats
+      tags: [admin-chats]
+      summary: List one-way WhatsChat messages for the signed-in user
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: WhatsChat system-message threads
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/MyAdminChatThread"
+        "401":
+          description: Invalid session
+  /admin-chats/{id}/messages:
+    get:
+      operationId: getMyAdminChatMessages
+      tags: [admin-chats]
+      summary: Read messages in the signed-in user's admin chat
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Thread messages
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/AdminChatMessage"
+        "401":
+          description: Invalid session
+        "404":
+          description: Thread not found
+  /admin-chats/{id}/read:
+    patch:
+      operationId: markMyAdminChatRead
+      tags: [admin-chats]
+      summary: Mark an admin chat as read
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Read state updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminChatReadResult"
+        "401":
+          description: Invalid session
+        "404":
+          description: Thread not found
+  /notifications:
+    get:
+      operationId: getMyNotifications
+      tags: [notifications]
+      summary: List system notices for the authenticated user
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: System notices
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/SystemNotification"
+        "401":
+          description: Invalid session
+  /notifications/{id}/read:
+    patch:
+      operationId: markNotificationRead
+      tags: [notifications]
+      summary: Mark an owned system notice as read
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Updated notice
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SystemNotification"
+        "401":
+          description: Invalid session
+        "404":
+          description: Notice not found
+  /notifications/{id}/replies:
+    post:
+      operationId: replyToNotification
+      tags: [notifications]
+      summary: Reply privately to a notice that allows responses
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NotificationReplyInput"
+      responses:
+        "201":
+          description: Private response saved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationReply"
+        "400":
+          description: Invalid response
+        "401":
+          description: Invalid session
+        "403":
+          description: Replies are disabled for this notice
+        "404":
+          description: Notice not found
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  schemas:
+    HealthStatus:
+      type: object
+      properties:
+        status:
+          type: string
+      required:
+        - status
+    PublicProfile:
+      type: object
+      required: [id, name, username, profile_picture, cover_photo, status, last_seen, is_verified, created_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        username: { type: string }
+        profile_picture: { type: ["string", "null"] }
+        cover_photo: { type: ["string", "null"] }
+        status: { type: ["string", "null"] }
+        last_seen: { type: string, format: date-time }
+        is_verified: { type: boolean }
+        created_at: { type: string, format: date-time }
+    UnreadMessageCount:
+      type: object
+      required: [conversation_id, count]
+      properties:
+        conversation_id: { type: string }
+        count: { type: integer, minimum: 0 }
+    AdminLoginInput:
+      type: object
+      required: [username, password]
+      properties:
+        username: { type: string, minLength: 1, maxLength: 120 }
+        password: { type: string, minLength: 1, maxLength: 256 }
+    AdminSession:
+      type: object
+      required: [token, username, expires_at]
+      properties:
+        token: { type: string }
+        username: { type: string }
+        expires_at: { type: string, format: date-time }
+    AdminUser:
+      type: object
+      required: [id, name, username, profile_picture, status, last_seen, created_at, is_admin]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        username: { type: string }
+        profile_picture: { type: ["string", "null"] }
+        status: { type: ["string", "null"] }
+        last_seen: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        is_admin: { type: boolean }
+    AdminNotificationInput:
+      type: object
+      required: [audience, type, title, content, allow_replies]
+      properties:
+        audience: { type: string, enum: [all, user] }
+        recipient_id: { type: string, minLength: 1 }
+        type: { type: string, enum: [update, warning] }
+        title: { type: string, minLength: 1, maxLength: 120 }
+        content: { type: string, minLength: 1, maxLength: 2000 }
+        allow_replies: { type: boolean }
+    AdminNotificationReply:
+      type: object
+      required: [id, notification_id, notification_title, notification_type, recipient_id, recipient_name, recipient_username, content, created_at]
+      properties:
+        id: { type: string }
+        notification_id: { type: string }
+        notification_title: { type: string }
+        notification_type: { type: string, enum: [update, warning] }
+        recipient_id: { type: string }
+        recipient_name: { type: string }
+        recipient_username: { type: string }
+        content: { type: string }
+        created_at: { type: string, format: date-time }
+    AdminSendResult:
+      type: object
+      required: [sent]
+      properties:
+        sent: { type: integer, minimum: 0 }
+    AdminChatInput:
+      type: object
+      required: [audience, title, content]
+      properties:
+        audience: { type: string, enum: [all, user] }
+        recipient_id: { type: string, minLength: 1 }
+        title: { type: string, minLength: 1, maxLength: 120 }
+        content: { type: string, minLength: 1, maxLength: 2000 }
+    AdminChatSendResult:
+      type: object
+      required: [campaign_id, sent]
+      properties:
+        campaign_id: { type: string }
+        sent: { type: integer, minimum: 0 }
+    AdminChatThread:
+      type: object
+      required: [id, campaign_id, recipient_id, recipient_name, recipient_username, recipient_profile_picture, title, allow_replies, last_message, last_sender, last_message_at, unread_for_admin, user_reply_count, created_at]
+      properties:
+        id: { type: string }
+        campaign_id: { type: string }
+        recipient_id: { type: string }
+        recipient_name: { type: string }
+        recipient_username: { type: string }
+        recipient_profile_picture: { type: ["string", "null"] }
+        title: { type: string }
+        allow_replies: { type: boolean }
+        last_message: { type: string }
+        last_sender: { type: string, enum: [admin, user] }
+        last_message_at: { type: string, format: date-time }
+        unread_for_admin: { type: integer, minimum: 0 }
+        user_reply_count: { type: integer, minimum: 0 }
+        created_at: { type: string, format: date-time }
+    MyAdminChatThread:
+      type: object
+      required: [id, title, allow_replies, last_message, last_sender, last_message_at, unread_count, created_at]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        allow_replies: { type: boolean }
+        last_message: { type: string }
+        last_sender: { type: string, enum: [admin, user] }
+        last_message_at: { type: string, format: date-time }
+        unread_count: { type: integer, minimum: 0 }
+        created_at: { type: string, format: date-time }
+    AdminChatMessageInput:
+      type: object
+      required: [content]
+      properties:
+        content: { type: string, minLength: 1, maxLength: 2000 }
+    AdminChatMessage:
+      type: object
+      required: [id, thread_id, sender_type, content, created_at]
+      properties:
+        id: { type: string }
+        thread_id: { type: string }
+        sender_type: { type: string, enum: [admin, user] }
+        content: { type: string }
+        created_at: { type: string, format: date-time }
+    AdminChatReadResult:
+      type: object
+      required: [ok]
+      properties:
+        ok: { type: boolean }
+    SystemNotification:
+      type: object
+      required: [id, recipient_id, type, title, content, read, allow_replies, replies, created_at, updated_at]
+      properties:
+        id: { type: string }
+        recipient_id: { type: string }
+        type: { type: string, enum: [update, warning] }
+        title: { type: string }
+        content: { type: string }
+        read: { type: boolean }
+        allow_replies: { type: boolean }
+        replies:
+          type: array
+          items:
+            $ref: "#/components/schemas/NotificationReply"
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    NotificationReplyInput:
+      type: object
+      required: [content]
+      properties:
+        content: { type: string, minLength: 1, maxLength: 2000 }
+    NotificationReply:
+      type: object
+      required: [id, notification_id, content, created_at]
+      properties:
+        id: { type: string }
+        notification_id: { type: string }
+        content: { type: string }
+        created_at: { type: string, format: date-time }
+    FriendRequestResult:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [sent, contact, accepted, removed] }
+    ProfileUpdateInput:
+      type: object
+      properties:
+        username: { type: string, minLength: 3, maxLength: 32 }
+        status: { type: ["string", "null"], maxLength: 140 }
+        profile_picture: { type: ["string", "null"], maxLength: 2048 }
+    ProfileUpdateResult:
+      type: object
+      required: [id, username, status, profile_picture]
+      properties:
+        id: { type: string }
+        username: { type: string }
+        status: { type: ["string", "null"] }
+        profile_picture: { type: ["string", "null"] }
+
