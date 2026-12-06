@@ -1,3 +1,4 @@
+
 import { Router, type IRouter } from "express";
 import { randomUUID } from "node:crypto";
 import type { Document } from "mongodb";
@@ -74,6 +75,7 @@ router.get("/admin/chats", async (req, res): Promise<void> => {
     res.status(401).json({ error: "Admin sign-in required." });
     return;
   }
+
   const db = await getMongoDb();
   if (!db) {
     res.status(503).json({ error: "MongoDB unavailable" });
@@ -85,13 +87,16 @@ router.get("/admin/chats", async (req, res): Promise<void> => {
     .sort({ last_message_at: -1 })
     .limit(500)
     .toArray();
+
   const recipientIds = [...new Set(threads.map(thread => String(thread.recipient_id)))];
   const recipients = recipientIds.length
     ? await db.collection("users").find({ id: { $in: recipientIds } })
       .project({ id: 1, name: 1, username: 1, profile_picture: 1 })
       .toArray()
     : [];
+
   const recipientsById = new Map(recipients.map(recipient => [String(recipient.id), recipient]));
+
   res.json(GetAdminChatsResponse.parse(
     threads.map(thread => adminThreadShape(thread, recipientsById.get(String(thread.recipient_id)) ?? null)),
   ));
@@ -102,17 +107,21 @@ router.post("/admin/chats", async (req, res): Promise<void> => {
     res.status(401).json({ error: "Admin sign-in required." });
     return;
   }
+
   const parsed = SendAdminChatBody.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.message });
     return;
   }
+
   const title = trimmedBody(parsed.data.title);
   const content = trimmedBody(parsed.data.content);
+
   if (!title || !content) {
     res.status(400).json({ error: "A title and message are required." });
     return;
   }
+
   if (parsed.data.audience === "user" && !parsed.data.recipient_id) {
     res.status(400).json({ error: "Choose a recipient." });
     return;
@@ -123,12 +132,14 @@ router.post("/admin/chats", async (req, res): Promise<void> => {
     res.status(503).json({ error: "MongoDB unavailable" });
     return;
   }
+
   const recipients = parsed.data.audience === "all"
     ? await db.collection("users").find({}, { projection: { id: 1 } }).toArray()
     : [await db.collection("users").findOne(
         { id: parsed.data.recipient_id },
         { projection: { id: 1 } },
       )].filter(Boolean);
+
   if (parsed.data.audience === "user" && recipients.length === 0) {
     res.status(404).json({ error: "User not found." });
     return;
@@ -136,32 +147,131 @@ router.post("/admin/chats", async (req, res): Promise<void> => {
 
   const campaignId = randomUUID();
   const timestamp = new Date();
-  const threads = recipients.map(recipient => ({
-    id: randomUUID(),
-    campaign_id: campaignId,
-    recipient_id: String(recipient!.id),
-    title,
-    allow_replies: false,
-    last_message: content,
-    last_sender: "admin",
-    last_message_at: timestamp,
-    unread_for_user: 1,
-    unread_for_admin: 0,
-    user_reply_count: 0,
-    created_at: timestamp,
-  }));
+  let sent = 0;
 
-  if (threads.length) {
-    await db.collection("admin_chat_threads").insertMany(threads);
-    await db.collection("admin_chat_messages").insertMany(threads.map(thread => ({
-      id: randomUUID(),
-      thread_id: thread.id,
-      sender_type: "admin",
-      content,
-      created_at: timestamp,
-    })));
+  for (const recipient of recipients) {
+    if (!recipient) continue;
+
+    const recipientId = String(recipient.id);
+    const threadCollection = db.collection("admin_chat_threads");
+    const messageCollection = db.collection("admin_chat_messages");
+
+    // Find every existing Admin Chat belonging to this user.
+    const existingThreads = await threadCollection
+      .find({ recipient_id: recipientId })
+      .sort({ created_at: 1 })
+      .toArray();
+
+    let threadId: string;
+
+    if (existingThreads.length > 0) {
+      // Keep the oldest conversation as the permanent conversation ID.
+      const primaryThread = existingThreads[0];
+      threadId = String(primaryThread.id);
+
+      // Merge any older duplicate conversations into the primary conversation.
+      const duplicateIds = existingThreads
+        .slice(1)
+        .map(thread => String(thread.id));
+
+      if (duplicateIds.length > 0) {
+        await messageCollection.updateMany(
+          { thread_id: { $in: duplicateIds } },
+          { $set: { thread_id: threadId } },
+        );
+
+        const latestThread = existingThreads.reduce((latest, current) => {
+          const latestDate = asDate(latest.last_message_at ?? latest.created_at);
+          const currentDate = asDate(current.last_message_at ?? current.created_at);
+          return currentDate > latestDate ? current : latest;
+        });
+
+        const unreadForUser = existingThreads.reduce(
+          (total, thread) => total + Number(thread.unread_for_user ?? 0),
+          0,
+        );
+
+        const unreadForAdmin = existingThreads.reduce(
+          (total, thread) => total + Number(thread.unread_for_admin ?? 0),
+          0,
+        );
+
+        const userReplyCount = existingThreads.reduce(
+          (total, thread) => total + Number(thread.user_reply_count ?? 0),
+          0,
+        );
+
+        await threadCollection.updateOne(
+          { id: threadId },
+          {
+            $set: {
+              last_message: latestThread.last_message ?? "",
+              last_sender: latestThread.last_sender ?? "admin",
+              last_message_at: latestThread.last_message_at ?? latestThread.created_at,
+              unread_for_user: unreadForUser,
+              unread_for_admin: unreadForAdmin,
+              user_reply_count: userReplyCount,
+            },
+          },
+        );
+
+        await threadCollection.deleteMany({
+          id: { $in: duplicateIds },
+        });
+      }
+
+      // Append the new message to the existing conversation.
+      await messageCollection.insertOne({
+        id: randomUUID(),
+        thread_id: threadId,
+        sender_type: "admin",
+        content,
+        created_at: timestamp,
+      });
+
+      await threadCollection.updateOne(
+        { id: threadId },
+        {
+          $set: {
+            last_message: content,
+            last_sender: "admin",
+            last_message_at: timestamp,
+          },
+          $inc: { unread_for_user: 1 },
+        },
+      );
+    } else {
+      // Create a conversation only when this user has never had one.
+      threadId = randomUUID();
+
+      await threadCollection.insertOne({
+        id: threadId,
+        campaign_id: campaignId,
+        recipient_id: recipientId,
+        title,
+        allow_replies: false,
+        last_message: content,
+        last_sender: "admin",
+        last_message_at: timestamp,
+        unread_for_user: 1,
+        unread_for_admin: 0,
+        user_reply_count: 0,
+        created_at: timestamp,
+      });
+
+      await messageCollection.insertOne({
+        id: randomUUID(),
+        thread_id: threadId,
+        sender_type: "admin",
+        content,
+        created_at: timestamp,
+      });
+    }
+
+    sent++;
   }
-  res.status(201).json({ campaign_id: campaignId, sent: threads.length });
+
+  res.status(201).json({ campaign_id: campaignId, sent });
 });
 
 router.get("/admin/chats/:id/messages", async (req, res): Promise<void> => {
@@ -169,25 +279,30 @@ router.get("/admin/chats/:id/messages", async (req, res): Promise<void> => {
     res.status(401).json({ error: "Admin sign-in required." });
     return;
   }
+
   const params = GetAdminChatMessagesParams.safeParse(req.params);
   if (!params.success) {
     res.status(400).json({ error: "Invalid thread." });
     return;
   }
+
   const db = await getMongoDb();
   if (!db) {
     res.status(503).json({ error: "MongoDB unavailable" });
     return;
   }
+
   const thread = await db.collection("admin_chat_threads").findOne({ id: params.data.id });
   if (!thread) {
     res.status(404).json({ error: "Admin chat not found." });
     return;
   }
+
   const messages = await db.collection("admin_chat_messages")
     .find({ thread_id: params.data.id })
     .sort({ created_at: 1 })
     .toArray();
+
   res.json(GetAdminChatMessagesResponse.parse(messages.map(messageShape)));
 });
 
@@ -196,27 +311,33 @@ router.post("/admin/chats/:id/messages", async (req, res): Promise<void> => {
     res.status(401).json({ error: "Admin sign-in required." });
     return;
   }
+
   const params = SendAdminChatMessageParams.safeParse(req.params);
   const body = SendAdminChatMessageBody.safeParse(req.body);
+
   if (!params.success || !body.success) {
     res.status(400).json({ error: "Enter a message of up to 2,000 characters." });
     return;
   }
+
   const content = trimmedBody(body.data.content);
   if (!content) {
     res.status(400).json({ error: "Enter a message." });
     return;
   }
+
   const db = await getMongoDb();
   if (!db) {
     res.status(503).json({ error: "MongoDB unavailable" });
     return;
   }
+
   const thread = await db.collection("admin_chat_threads").findOne({ id: params.data.id });
   if (!thread) {
     res.status(404).json({ error: "Admin chat not found." });
     return;
   }
+
   const timestamp = new Date();
   const message = {
     id: randomUUID(),
@@ -225,14 +346,21 @@ router.post("/admin/chats/:id/messages", async (req, res): Promise<void> => {
     content,
     created_at: timestamp,
   };
+
   await db.collection("admin_chat_messages").insertOne(message);
+
   await db.collection("admin_chat_threads").updateOne(
     { id: params.data.id },
     {
-      $set: { last_message: content, last_sender: "admin", last_message_at: timestamp },
+      $set: {
+        last_message: content,
+        last_sender: "admin",
+        last_message_at: timestamp,
+      },
       $inc: { unread_for_user: 1 },
     },
   );
+
   res.status(201).json(messageShape(message));
 });
 
@@ -241,24 +369,29 @@ router.patch("/admin/chats/:id/read", async (req, res): Promise<void> => {
     res.status(401).json({ error: "Admin sign-in required." });
     return;
   }
+
   const params = MarkAdminChatReadParams.safeParse(req.params);
   if (!params.success) {
     res.status(400).json({ error: "Invalid thread." });
     return;
   }
+
   const db = await getMongoDb();
   if (!db) {
     res.status(503).json({ error: "MongoDB unavailable" });
     return;
   }
+
   const result = await db.collection("admin_chat_threads").updateOne(
     { id: params.data.id },
     { $set: { unread_for_admin: 0 } },
   );
+
   if (!result.matchedCount) {
     res.status(404).json({ error: "Admin chat not found." });
     return;
   }
+
   res.json(MarkAdminChatReadResponse.parse({ ok: true }));
 });
 
@@ -268,13 +401,16 @@ router.get("/admin-chats", async (req, res): Promise<void> => {
     res.status(401).json({ error: "Sign-in required." });
     return;
   }
+
   const db = await getMongoDb();
   if (!db) {
     res.status(503).json({ error: "MongoDB unavailable" });
     return;
   }
+
   const cutoff = new Date(Date.now() - chatLifetimeMs);
   const cutoffIso = cutoff.toISOString();
+
   const threads = await db.collection("admin_chat_threads")
     .find({
       recipient_id: userId,
@@ -288,6 +424,7 @@ router.get("/admin-chats", async (req, res): Promise<void> => {
     .sort({ last_message_at: -1 })
     .limit(100)
     .toArray();
+
   res.json(GetMyAdminChatsResponse.parse(threads.map(userThreadShape)));
 });
 
@@ -297,31 +434,38 @@ router.get("/admin-chats/:id/messages", async (req, res): Promise<void> => {
     res.status(401).json({ error: "Sign-in required." });
     return;
   }
+
   const params = GetMyAdminChatMessagesParams.safeParse(req.params);
   if (!params.success) {
     res.status(400).json({ error: "Invalid thread." });
     return;
   }
+
   const db = await getMongoDb();
   if (!db) {
     res.status(503).json({ error: "MongoDB unavailable" });
     return;
   }
+
   const thread = await db.collection("admin_chat_threads").findOne({
     id: params.data.id,
     recipient_id: userId,
   });
+
   if (!thread) {
     res.status(404).json({ error: "Admin chat not found." });
     return;
   }
+
   const latestActivity = asDate(thread.last_message_at ?? thread.created_at);
   if (Date.now() - latestActivity.getTime() >= chatLifetimeMs) {
     res.status(404).json({ error: "This WhatsChat conversation has expired." });
     return;
   }
+
   const cutoff = new Date(Date.now() - chatLifetimeMs);
   const cutoffIso = cutoff.toISOString();
+
   const messages = await db.collection("admin_chat_messages")
     .find({
       thread_id: params.data.id,
@@ -332,6 +476,7 @@ router.get("/admin-chats/:id/messages", async (req, res): Promise<void> => {
     })
     .sort({ created_at: 1 })
     .toArray();
+
   res.json(GetMyAdminChatMessagesResponse.parse(messages.map(messageShape)));
 });
 
@@ -341,24 +486,29 @@ router.patch("/admin-chats/:id/read", async (req, res): Promise<void> => {
     res.status(401).json({ error: "Sign-in required." });
     return;
   }
+
   const params = MarkMyAdminChatReadParams.safeParse(req.params);
   if (!params.success) {
     res.status(400).json({ error: "Invalid thread." });
     return;
   }
+
   const db = await getMongoDb();
   if (!db) {
     res.status(503).json({ error: "MongoDB unavailable" });
     return;
   }
+
   const result = await db.collection("admin_chat_threads").updateOne(
     { id: params.data.id, recipient_id: userId },
     { $set: { unread_for_user: 0 } },
   );
+
   if (!result.matchedCount) {
     res.status(404).json({ error: "Admin chat not found." });
     return;
   }
+
   res.json(MarkMyAdminChatReadResponse.parse({ ok: true }));
 });
 
