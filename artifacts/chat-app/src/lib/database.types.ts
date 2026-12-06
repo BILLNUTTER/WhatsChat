@@ -1,4 +1,11 @@
-export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
+
+export type Json =
+  | string
+  | number
+  | boolean
+  | null
+  | { [key: string]: Json | undefined }
+  | Json[];
 
 export interface Database {
   public: {
@@ -54,6 +61,7 @@ export interface Database {
           updated_at?: string;
         };
       };
+
       conversations: {
         Row: {
           id: string;
@@ -82,16 +90,20 @@ export interface Database {
           group_name?: string | null;
           group_photo?: string | null;
           admin_id?: string | null;
+          invite_token?: string | null;
           created_at?: string;
           updated_at?: string;
+          disappearing_messages?: Json | null;
         };
         Update: {
           last_message?: string | null;
           last_message_at?: string | null;
           unread_by?: string[];
           updated_at?: string;
+          disappearing_messages?: Json | null;
         };
       };
+
       messages: {
         Row: {
           id: string;
@@ -106,6 +118,13 @@ export interface Database {
           expires_at: string | null;
           audio_url: string | null;
           is_edited: boolean;
+          media_id: string | null;
+          media_type: "image" | "video" | "audio" | "document" | null;
+          media_name: string | null;
+          media_mime_type: string | null;
+          media_size: number | null;
+          media_expires_at: string | null;
+          both_read_at: string | null;
         };
         Insert: {
           id?: string;
@@ -118,14 +137,29 @@ export interface Database {
           created_at?: string;
           updated_at?: string;
           audio_url?: string | null;
+          media_id?: string | null;
+          media_type?: "image" | "video" | "audio" | "document" | null;
+          media_name?: string | null;
+          media_mime_type?: string | null;
+          media_size?: number | null;
+          media_expires_at?: string | null;
+          both_read_at?: string | null;
         };
         Update: {
           content?: string | null;
           read_by?: string[];
           is_edited?: boolean;
           updated_at?: string;
+          media_id?: string | null;
+          media_type?: "image" | "video" | "audio" | "document" | null;
+          media_name?: string | null;
+          media_mime_type?: string | null;
+          media_size?: number | null;
+          media_expires_at?: string | null;
+          both_read_at?: string | null;
         };
       };
+
       notifications: {
         Row: {
           id: string;
@@ -150,6 +184,7 @@ export interface Database {
         };
       };
     };
+
     Views: Record<string, never>;
     Functions: Record<string, never>;
     Enums: Record<string, never>;
