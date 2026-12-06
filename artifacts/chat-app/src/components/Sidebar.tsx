@@ -1,3 +1,4 @@
+
 import { lazy, Suspense, useState, useEffect, useRef, type ReactNode } from "react";
 import { useLocation } from "wouter";
 import {
@@ -6,6 +7,7 @@ import {
 } from "lucide-react";
 import { Avatar } from "./Avatar";
 import { WhatsChatAvatar } from "./WhatsChatAvatar";
+import { ContactSuggestions } from "@/components/ContactSuggestions";
 import { useAuth } from "@/contexts/AuthContext";
 import { useTheme } from "@/contexts/ThemeContext";
 import type { ConversationWithDetails } from "@/hooks/useConversations";
@@ -528,50 +530,62 @@ export function Sidebar({
                   </>
                 )
               ) : (
-                convsLoading && conversations.length === 0 && adminChatsQuery.isLoading ? <LoadingList /> :
-                chatEntries.length === 0 ? (
-                  <EmptyHint icon={<MessageCircle className="w-8 h-8" />}
-                    text="No chats yet — go to People to find someone" />
+                convsLoading && conversations.length === 0 && adminChatsQuery.isLoading ? (
+                  <LoadingList />
                 ) : (
-                  <section>
-                    {chatEntries.map(entry => {
-                      if (entry.kind === "system") {
-                        return (
-                          <SystemMessageRow
-                            key={entry.thread.id}
-                            thread={entry.thread}
-                            selected={selectedAdminChatId === entry.thread.id}
-                            onClick={() => onSelectAdminChat(entry.thread.id)}
-                            chatTime={chatTime}
-                          />
-                        );
-                      }
-                      const conv = entry.conversation;
-                      const name = conv.is_group ? (conv.group_name ?? "Group") : (conv.other_user?.name ?? "Unknown");
-                      const pic = conv.is_group ? conv.group_photo : conv.other_user?.profile_picture;
-                      const online = !conv.is_group ? onlineProp(conv.other_user?.last_seen) : undefined;
-                      return (
-                        <button key={conv.id} onClick={() => { markConversationRead(conv.id); onSelectConversation(conv.id); }}
-                          className={`w-full flex items-center gap-3 px-4 py-3 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors text-left ${selectedConversationId === conv.id ? "bg-gray-100 dark:bg-gray-800" : ""}`}>
-                          <Avatar src={pic} name={name} size="md" online={online} />
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-center justify-between">
-                              <span className="font-semibold text-gray-900 dark:text-white text-sm truncate">{name}</span>
-                              {conv.last_message_at && (
-                                <span className="text-xs text-gray-400 dark:text-gray-500 ml-2 flex-shrink-0">{chatTime(conv.last_message_at)}</span>
-                              )}
-                            </div>
-                            <div className="flex items-center justify-between mt-0.5">
-                              <span className="text-xs text-gray-500 dark:text-gray-400 truncate max-w-[160px]">{conv.last_message}</span>
-                              {conv.unread_count > 0 && conv.id !== selectedConversationId && (
-                                <span className="ml-2 flex-shrink-0 w-5 h-5 rounded-full bg-[#25D366] flex items-center justify-center text-white text-[10px] font-bold">{conv.unread_count}</span>
-                              )}
-                            </div>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </section>
+                  <>
+                    {chatEntries.length > 0 && (
+                      <section>
+                        {chatEntries.map(entry => {
+                          if (entry.kind === "system") {
+                            return (
+                              <SystemMessageRow
+                                key={entry.thread.id}
+                                thread={entry.thread}
+                                selected={selectedAdminChatId === entry.thread.id}
+                                onClick={() => onSelectAdminChat(entry.thread.id)}
+                                chatTime={chatTime}
+                              />
+                            );
+                          }
+                          const conv = entry.conversation;
+                          const name = conv.is_group ? (conv.group_name ?? "Group") : (conv.other_user?.name ?? "Unknown");
+                          const pic = conv.is_group ? conv.group_photo : conv.other_user?.profile_picture;
+                          const online = !conv.is_group ? onlineProp(conv.other_user?.last_seen) : undefined;
+                          return (
+                            <button key={conv.id} onClick={() => { markConversationRead(conv.id); onSelectConversation(conv.id); }}
+                              className={`w-full flex items-center gap-3 px-4 py-3 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors text-left ${selectedConversationId === conv.id ? "bg-gray-100 dark:bg-gray-800" : ""}`}>
+                              <Avatar src={pic} name={name} size="md" online={online} />
+                              <div className="flex-1 min-w-0">
+                                <div className="flex items-center justify-between">
+                                  <span className="font-semibold text-gray-900 dark:text-white text-sm truncate">{name}</span>
+                                  {conv.last_message_at && (
+                                    <span className="text-xs text-gray-400 dark:text-gray-500 ml-2 flex-shrink-0">{chatTime(conv.last_message_at)}</span>
+                                  )}
+                                </div>
+                                <div className="flex items-center justify-between mt-0.5">
+                                  <span className="text-xs text-gray-500 dark:text-gray-400 truncate max-w-[160px]">{conv.last_message}</span>
+                                  {conv.unread_count > 0 && conv.id !== selectedConversationId && (
+                                    <span className="ml-2 flex-shrink-0 w-5 h-5 rounded-full bg-[#25D366] flex items-center justify-center text-white text-[10px] font-bold">{conv.unread_count}</span>
+                                  )}
+                                </div>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </section>
+                    )}
+
+                    {conversations.length === 0 && (
+                      <div className="md:hidden">
+                        <ContactSuggestions variant="welcome" />
+                      </div>
+                    )}
+
+                    {conversations.length > 0 && conversations.length < 5 && (
+                      <ContactSuggestions variant="compact" />
+                    )}
+                  </>
                 )
               )}
             </div>

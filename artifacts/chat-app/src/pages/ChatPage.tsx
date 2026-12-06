@@ -48,14 +48,17 @@ export default function ChatPage() {
     setSelectedAdminChatId(null);
     setSelectedConversationId(id);
   };
+
   const handleSelectAdminChat = (id: string) => {
     setSelectedConversationId(null);
     setSelectedAdminChatId(id);
   };
+
   const handleBack = () => {
     setSelectedConversationId(null);
     setSelectedAdminChatId(null);
   };
+
   const hasSelectedChat = Boolean(selectedConversationId || selectedAdminChatId);
 
   return (
@@ -97,7 +100,7 @@ export default function ChatPage() {
             onBack={handleBack}
           />
         ) : (
-          <EmptyState />
+          <EmptyState showContactSuggestions={conversations.length === 0} />
         )}
       </div>
     </div>
