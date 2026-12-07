@@ -63,12 +63,12 @@ function SystemMessageRow({
       key={thread.id}
       onClick={onClick}
       className={`flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-gray-50 dark:hover:bg-gray-800 ${selected ? "bg-gray-100 dark:bg-gray-800" : ""}`}
-      data-testid={`button-open-whatschat-message-${thread.id}`}
+      data-testid={`button-open-chatweaver-message-${thread.id}`}
     >
       <WhatsChatAvatar />
       <span className="min-w-0 flex-1">
         <span className="flex items-center justify-between gap-2">
-          <span className="truncate text-sm font-semibold text-gray-900 dark:text-white">WhatsChat</span>
+          <span className="truncate text-sm font-semibold text-gray-900 dark:text-white">ChatWeaver</span>
           <time className="shrink-0 text-xs text-gray-400 dark:text-gray-500">{chatTime(thread.last_message_at)}</time>
         </span>
         <span className="mt-0.5 block truncate text-xs text-gray-500 dark:text-gray-400">
@@ -95,8 +95,26 @@ export function Sidebar({
   refetchConversations,
 }: SidebarProps) {
   const [, navigate] = useLocation();
-  const { user, dbUser, signOut, deleteAccount, refreshUser } = useAuth();
-  const { contacts, loading: contactsLoading, incomingRequests, requestsLoading, addContact, acceptContact, removeFriendRequest, searchUsers } = useContacts();
+  const {
+    user,
+    dbUser,
+    signOut,
+    refreshUser,
+    requestAccountDeletionCode,
+    confirmAccountDeletion,
+  } = useAuth();
+
+  const {
+    contacts,
+    loading: contactsLoading,
+    incomingRequests,
+    requestsLoading,
+    addContact,
+    acceptContact,
+    removeFriendRequest,
+    searchUsers,
+  } = useContacts();
+
   const { theme, toggleTheme } = useTheme();
   const { toast } = useToast();
 
@@ -139,9 +157,13 @@ export function Sidebar({
   const findTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [addingId, setAddingId] = useState<string | null>(null);
+
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [deleteCodeSent, setDeleteCodeSent] = useState(false);
+  const [deleteCode, setDeleteCode] = useState("");
   const [deleteLoading, setDeleteLoading] = useState(false);
   const [deleteError, setDeleteError] = useState("");
+
   const [profileUsername, setProfileUsername] = useState("");
   const [profileStatus, setProfileStatus] = useState("");
   const [profilePicture, setProfilePicture] = useState("");
@@ -190,7 +212,7 @@ export function Sidebar({
         ].some(value => value?.toLocaleLowerCase().includes(normalizedQuery)));
 
         const matchedSystemChats = (adminChatsQuery.data ?? []).filter(thread =>
-          `whatschat ${thread.title} ${thread.last_message}`.toLocaleLowerCase().includes(normalizedQuery),
+          `chatweaver ${thread.title} ${thread.last_message}`.toLocaleLowerCase().includes(normalizedQuery),
         );
 
         const allUsers = await searchUsers(q, { includeContacts: true });
@@ -209,7 +231,7 @@ export function Sidebar({
         });
       } catch (error) {
         if (!cancelled) {
-          console.warn("Could not search WhatsChat", error);
+          console.warn("Could not search ChatWeaver", error);
           setGlobalResults({ chats: [], systemChats: [], contacts: [], others: [] });
           setSearchError(true);
         }
@@ -295,15 +317,64 @@ export function Sidebar({
     setSearch("");
   };
 
-  const handleDeleteAccount = async () => {
+  const handleRequestDeletionCode = async () => {
     setDeleteLoading(true);
     setDeleteError("");
 
-    const { error } = await deleteAccount();
+    const result = await requestAccountDeletionCode();
 
     setDeleteLoading(false);
 
-    if (error) setDeleteError(error);
+    if (result.error) {
+      setDeleteError(result.error);
+      return;
+    }
+
+    setDeleteCodeSent(true);
+    setDeleteCode("");
+
+    toast({
+      title: "Verification code sent",
+      description: "Check the email address registered to your account.",
+    });
+  };
+
+  const handleConfirmAccountDeletion = async () => {
+    const code = deleteCode.trim();
+
+    if (!/^\d{6}$/.test(code)) {
+      setDeleteError("Enter the six-digit verification code.");
+      return;
+    }
+
+    setDeleteLoading(true);
+    setDeleteError("");
+
+    const result = await confirmAccountDeletion(code);
+
+    setDeleteLoading(false);
+
+    if (result.error) {
+      setDeleteError(result.error);
+      return;
+    }
+
+    setShowDeleteConfirm(false);
+    setDeleteCodeSent(false);
+    setDeleteCode("");
+
+    toast({
+      title: "Account deleted",
+      description: "Your ChatWeaver account has been permanently deleted.",
+    });
+  };
+
+  const handleCancelAccountDeletion = () => {
+    setShowDeleteConfirm(false);
+    setDeleteCodeSent(false);
+    setDeleteCode("");
+    setDeleteError("");
+    setDeleteLoading(false);
   };
 
   const handleSaveProfile = async () => {
@@ -386,8 +457,8 @@ export function Sidebar({
 
     void shareLink(
       inviteUrl,
-      "Join WhatsChat",
-      "Join WhatsChat to find friends, chat with your community, and promote your business. More people are moving here—come connect with them.",
+      "Join ChatWeaver",
+      "Join ChatWeaver to find friends, chat with your community, and promote your business. Come connect with them.",
     );
   };
 
@@ -398,8 +469,8 @@ export function Sidebar({
 
     void shareLink(
       profileUrl,
-      `${dbUser.name} on WhatsChat`,
-      `View ${dbUser.name}'s WhatsChat profile and connect with them.`,
+      `${dbUser.name} on ChatWeaver`,
+      `View ${dbUser.name}'s ChatWeaver profile and connect with them.`,
     );
   };
 
@@ -457,7 +528,7 @@ export function Sidebar({
         <div className="flex items-center justify-between px-4 py-3">
           <div className="flex items-center gap-2">
             <Avatar src={dbUser?.profile_picture} name={dbUser?.name ?? "U"} size="sm" online />
-            <span className="text-white font-bold text-lg tracking-tight">WhatsChat</span>
+            <span className="text-white font-bold text-lg tracking-tight">ChatWeaver</span>
           </div>
 
           <div className="flex items-center gap-0.5">
@@ -608,7 +679,7 @@ export function Sidebar({
 
                     {globalResults!.systemChats.length > 0 && (
                       <section>
-                        <SectionLabel>WhatsChat</SectionLabel>
+                        <SectionLabel>ChatWeaver</SectionLabel>
 
                         {globalResults!.systemChats.map(thread => (
                           <SystemMessageRow
@@ -1031,7 +1102,7 @@ export function Sidebar({
                       Profile details
                     </h3>
                     <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
-                      Update how people see you on WhatsChat.
+                      Update how people see you on ChatWeaver.
                     </p>
                   </div>
 
@@ -1064,7 +1135,7 @@ export function Sidebar({
                       onChange={e => setProfileStatus(e.target.value)}
                       maxLength={140}
                       rows={3}
-                      placeholder="Hey there! I am using WhatsChat."
+                      placeholder="Hey there! I am using ChatWeaver."
                       className="w-full resize-none rounded-xl border border-gray-200 bg-gray-50 px-3 py-2.5 text-sm text-gray-900 outline-none transition focus:border-[#128C7E] focus:ring-2 focus:ring-[#128C7E]/15 dark:border-gray-700 dark:bg-gray-800 dark:text-white"
                     />
                   </div>
@@ -1110,7 +1181,7 @@ export function Sidebar({
                     </button>
                   </div>
 
-                  {/* AVATAR GALLERY - ONLY SHOWN WHEN REQUESTED */}
+                  {/* AVATAR GALLERY */}
                   {showAvatarPicker && (
                     <div className="space-y-3 rounded-xl border border-gray-200 bg-gray-50 p-3 dark:border-gray-700 dark:bg-gray-800/60">
                       <div className="flex items-center justify-between gap-2">
@@ -1234,7 +1305,7 @@ export function Sidebar({
                 <section className="space-y-3 rounded-2xl border border-gray-200 p-4 dark:border-gray-700">
                   <div>
                     <h3 className="text-sm font-semibold text-gray-900 dark:text-white">
-                      Share WhatsChat
+                      Share ChatWeaver
                     </h3>
                     <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
                       Invite people or share your profile.
@@ -1275,13 +1346,18 @@ export function Sidebar({
                       Account management
                     </h3>
                     <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
-                      Permanently remove your WhatsChat account.
+                      Permanently remove your ChatWeaver account.
                     </p>
                   </div>
 
                   {!showDeleteConfirm ? (
                     <button
-                      onClick={() => setShowDeleteConfirm(true)}
+                      onClick={() => {
+                        setShowDeleteConfirm(true);
+                        setDeleteCodeSent(false);
+                        setDeleteCode("");
+                        setDeleteError("");
+                      }}
                       className="flex w-full items-center justify-center gap-2 rounded-xl border border-red-200 py-2.5 text-sm font-medium text-red-500 transition-colors hover:bg-red-50 dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950/30"
                     >
                       <Trash2 className="h-4 w-4" />
@@ -1294,37 +1370,91 @@ export function Sidebar({
 
                         <div>
                           <p className="text-sm font-semibold text-red-700 dark:text-red-400">
-                            Delete account?
+                            {deleteCodeSent ? "Verify your email" : "Delete account?"}
                           </p>
 
                           <p className="mt-0.5 text-xs leading-5 text-red-600 dark:text-red-500">
-                            This removes your profile and all your data permanently. This cannot be undone.
+                            {deleteCodeSent
+                              ? `We've sent a six-digit verification code to ${dbUser.email}. Enter it below to permanently delete your account.`
+                              : "This permanently removes your profile and account data. You must verify your registered email before deletion. This cannot be undone."}
                           </p>
                         </div>
                       </div>
 
                       {deleteError && (
-                        <p className="mb-2 text-xs text-red-500">{deleteError}</p>
+                        <p className="mb-3 rounded-lg bg-red-100 px-3 py-2 text-xs text-red-700 dark:bg-red-950/50 dark:text-red-300">
+                          {deleteError}
+                        </p>
+                      )}
+
+                      {deleteCodeSent && (
+                        <div className="mb-3">
+                          <label
+                            htmlFor="account-deletion-code"
+                            className="mb-1.5 block text-xs font-medium text-gray-700 dark:text-gray-300"
+                          >
+                            Six-digit email verification code
+                          </label>
+
+                          <input
+                            id="account-deletion-code"
+                            type="text"
+                            inputMode="numeric"
+                            autoComplete="one-time-code"
+                            pattern="[0-9]*"
+                            maxLength={6}
+                            value={deleteCode}
+                            onChange={event => {
+                              setDeleteCode(
+                                event.target.value.replace(/\D/g, "").slice(0, 6),
+                              );
+                              setDeleteError("");
+                            }}
+                            placeholder="Enter 6-digit code"
+                            disabled={deleteLoading}
+                            className="w-full rounded-lg border border-red-200 bg-white px-3 py-3 text-center text-lg font-semibold tracking-[0.4em] text-gray-900 outline-none transition focus:border-red-400 focus:ring-2 focus:ring-red-200 disabled:opacity-60 dark:border-red-900 dark:bg-gray-900 dark:text-white dark:focus:ring-red-900"
+                          />
+
+                          <button
+                            type="button"
+                            onClick={handleRequestDeletionCode}
+                            disabled={deleteLoading}
+                            className="mt-2 text-xs font-medium text-[#128C7E] hover:underline disabled:opacity-50"
+                          >
+                            Resend verification code
+                          </button>
+                        </div>
                       )}
 
                       <div className="flex gap-2">
                         <button
-                          onClick={() => {
-                            setShowDeleteConfirm(false);
-                            setDeleteError("");
-                          }}
-                          className="flex-1 rounded-lg border border-gray-200 py-2 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-100 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800"
+                          type="button"
+                          onClick={handleCancelAccountDeletion}
+                          disabled={deleteLoading}
+                          className="flex-1 rounded-lg border border-gray-200 py-2 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-100 disabled:opacity-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800"
                         >
                           Cancel
                         </button>
 
-                        <button
-                          onClick={handleDeleteAccount}
-                          disabled={deleteLoading}
-                          className="flex-1 rounded-lg bg-red-500 py-2 text-sm font-medium text-white transition-colors hover:bg-red-600 disabled:opacity-60"
-                        >
-                          {deleteLoading ? "Deleting…" : "Yes, delete"}
-                        </button>
+                        {!deleteCodeSent ? (
+                          <button
+                            type="button"
+                            onClick={handleRequestDeletionCode}
+                            disabled={deleteLoading}
+                            className="flex-1 rounded-lg bg-red-500 py-2 text-sm font-medium text-white transition-colors hover:bg-red-600 disabled:opacity-60"
+                          >
+                            {deleteLoading ? "Sending…" : "Send verification code"}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={handleConfirmAccountDeletion}
+                            disabled={deleteLoading || deleteCode.length !== 6}
+                            className="flex-1 rounded-lg bg-red-500 py-2 text-sm font-medium text-white transition-colors hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-60"
+                          >
+                            {deleteLoading ? "Verifying…" : "Verify and delete"}
+                          </button>
+                        )}
                       </div>
                     </div>
                   )}

@@ -1,3 +1,4 @@
+
 import { Router, type IRouter } from "express";
 import { randomUUID } from "node:crypto";
 import { GridFSBucket, ObjectId, type Document } from "mongodb";
@@ -370,6 +371,21 @@ router.patch("/users/:id", async (req, res) => {
   );
 });
 
+/*
+ * Permanently delete the signed-in user's account.
+ *
+ * A successful email verification must first create an authorization
+ * document in account_deletion_authorizations:
+ *
+ * {
+ *   user_id: "<signed-in user id>",
+ *   expires_at: Date
+ * }
+ *
+ * The authorization is consumed before any account data is deleted.
+ * Calling this endpoint without a valid authorization cannot delete
+ * the account.
+ */
 router.delete("/users/:id", async (req, res) => {
   const userId = readSessionUserId(req);
 
@@ -380,15 +396,29 @@ router.delete("/users/:id", async (req, res) => {
   const db = await getMongoDb();
   if (!db) return res.status(503).json({ error: "MongoDB unavailable" });
 
+  // Atomically consume an unexpired authorization belonging to this user.
+  const authorization = await db.collection(
+    "account_deletion_authorizations",
+  ).deleteOne({
+    user_id: userId,
+    expires_at: { $gt: now() },
+  });
+
+  if (authorization.deletedCount !== 1) {
+    return res.status(403).json({
+      error: "Please verify your email before deleting your account.",
+    });
+  }
+
   const conversations = await db.collection("conversations")
-    .find({ participants: req.params.id })
+    .find({ participants: userId })
     .toArray();
 
   const deletedConversationIds: string[] = [];
 
   for (const conversation of conversations) {
     const participants = (conversation.participants as string[])
-      .filter(id => id !== req.params.id);
+      .filter(id => id !== userId);
 
     if (participants.length === 0) {
       deletedConversationIds.push(String(conversation.id));
@@ -411,7 +441,7 @@ router.delete("/users/:id", async (req, res) => {
 
   await deleteMessagesAndMedia(db, {
     $or: [
-      { sender_id: req.params.id },
+      { sender_id: userId },
       ...(deletedConversationIds.length > 0
         ? [{ conversation_id: { $in: deletedConversationIds } }]
         : []),
@@ -419,10 +449,10 @@ router.delete("/users/:id", async (req, res) => {
   });
 
   await db.collection("user_deleted_messages").deleteMany({
-    user_id: req.params.id,
+    user_id: userId,
   });
 
-  await db.collection("users").deleteOne({ id: req.params.id });
+  await db.collection("users").deleteOne({ id: userId });
 
   return res.status(204).send();
 });

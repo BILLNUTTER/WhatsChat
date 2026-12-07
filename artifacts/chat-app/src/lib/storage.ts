@@ -19,6 +19,18 @@ export interface UploadedMedia {
   media_size: number;
 }
 
+export class ApiError extends Error {
+  status: number;
+  code?: string;
+
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), 15_000);
@@ -44,18 +56,23 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     const body = await response.json().catch(() => ({})) as {
       error?: string;
+      code?: string;
     };
 
-    if (body.error) throw new Error(body.error);
+    if (body.error) {
+      throw new ApiError(body.error, response.status, body.code);
+    }
 
     if (response.status === 404) {
-      throw new Error(
+      throw new ApiError(
         "MongoDB API is not deployed. Redeploy Vercel after adding the /api serverless function.",
+        response.status,
       );
     }
 
-    throw new Error(
+    throw new ApiError(
       `MongoDB API request failed (${response.status}). Check Vercel function logs and production environment variables.`,
+      response.status,
     );
   }
 
@@ -82,9 +99,14 @@ async function mediaRequest(
   if (!response.ok) {
     const body = await response.json().catch(() => ({})) as {
       error?: string;
+      code?: string;
     };
 
-    throw new Error(body.error || `Media request failed (${response.status}).`);
+    throw new ApiError(
+      body.error || `Media request failed (${response.status}).`,
+      response.status,
+      body.code,
+    );
   }
 
   return response;
@@ -166,7 +188,32 @@ export async function getStorageMode(force = false): Promise<StorageMode> {
   return "mongodb";
 }
 
-export type AuthResult = { token: string; user: DBUser };
+export type AuthResult = {
+  token: string;
+  user: DBUser;
+};
+
+export type RegistrationResult = {
+  verificationRequired: true;
+  email: string;
+  message: string;
+};
+
+export type VerificationRequestResult = {
+  verificationRequired?: boolean;
+  alreadyVerified?: boolean;
+  email?: string;
+  message: string;
+};
+
+export type MessageResult = {
+  message: string;
+};
+
+export type AccountDeletionRequestResult = {
+  message: string;
+  cooldownSeconds?: number;
+};
 
 export function getMongoToken() {
   return window.localStorage.getItem(MONGO_TOKEN_KEY);
@@ -180,7 +227,10 @@ export function clearMongoToken() {
   window.localStorage.removeItem(MONGO_TOKEN_KEY);
 }
 
-export function mongoLogin(email: string, password: string): Promise<AuthResult> {
+export function mongoLogin(
+  email: string,
+  password: string,
+): Promise<AuthResult> {
   return api<AuthResult>("/auth/login", {
     method: "POST",
     body: JSON.stringify({ email, password }),
@@ -193,10 +243,91 @@ export function mongoRegister(input: {
   email: string;
   phone: string;
   password: string;
-}): Promise<AuthResult> {
-  return api<AuthResult>("/auth/register", {
+}): Promise<RegistrationResult> {
+  return api<RegistrationResult>("/auth/register", {
     method: "POST",
     body: JSON.stringify(input),
+  });
+}
+
+export function mongoVerifyRegistration(
+  email: string,
+  code: string,
+): Promise<AuthResult> {
+  return api<AuthResult>("/auth/register/verify", {
+    method: "POST",
+    body: JSON.stringify({ email, code }),
+  });
+}
+
+export function mongoResendRegistrationCode(
+  email: string,
+): Promise<MessageResult> {
+  return api<MessageResult>("/auth/register/resend", {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
+}
+
+export function mongoRequestEmailVerification(
+  email: string,
+  password: string,
+): Promise<VerificationRequestResult> {
+  return api<VerificationRequestResult>(
+    "/auth/email/verification/request",
+    {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    },
+  );
+}
+
+export function mongoConfirmEmailVerification(
+  email: string,
+  code: string,
+): Promise<AuthResult> {
+  return api<AuthResult>("/auth/email/verification/confirm", {
+    method: "POST",
+    body: JSON.stringify({ email, code }),
+  });
+}
+
+export function mongoForgotPassword(
+  email: string,
+): Promise<MessageResult> {
+  return api<MessageResult>("/auth/password/forgot", {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
+}
+
+export function mongoResetPassword(
+  email: string,
+  code: string,
+  password: string,
+): Promise<MessageResult> {
+  return api<MessageResult>("/auth/password/reset", {
+    method: "POST",
+    body: JSON.stringify({ email, code, password }),
+  });
+}
+
+export function mongoRequestAccountDeletionCode(): Promise<AccountDeletionRequestResult> {
+  return api<AccountDeletionRequestResult>(
+    "/auth/account-deletion/request",
+    {
+      method: "POST",
+      body: JSON.stringify({}),
+    },
+  );
+}
+
+export function mongoConfirmAccountDeletionCode(
+  code: string,
+): Promise<MessageResult> {
+  return api<MessageResult>("/auth/account-deletion/confirm", {
+    method: "POST",
+    body: JSON.stringify({ code }),
   });
 }
 

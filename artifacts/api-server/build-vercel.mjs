@@ -1,3 +1,4 @@
+
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -37,6 +38,9 @@ await build({
   outExtension: { ".js": ".mjs" },
   logLevel: "info",
   define: { "process.env.NODE_ENV": '"production"' },
+  external: [
+    "nodemailer",
+  ],
   sourcemap: "linked",
   plugins: [resolveTypeScriptJsImports],
   banner: {
