@@ -221,8 +221,6 @@ export default function AuthPage() {
       const errorCode = (error as { code?: string })?.code;
 
       if (errorCode === "EMAIL_NOT_VERIFIED") {
-        // Do not send an email automatically.
-        // Let the user choose when to request the verification code.
         setVerificationEmail(data.email);
         setLegacyPassword(data.password);
         setVerificationCode("");
@@ -247,8 +245,6 @@ export default function AuthPage() {
     setLoading(true);
 
     try {
-      // The user explicitly triggers this request by submitting registration.
-      // The backend sends the first verification email here.
       const result = await mongoRegister({
         name: data.name,
         username: data.username,
@@ -347,7 +343,7 @@ export default function AuthPage() {
 
       notify(
         verificationMode === "registration"
-          ? "Welcome to WhatsChat"
+          ? "Welcome to ChatWeaver"
           : "Email verified",
         "Your email has been verified successfully.",
       );
@@ -474,7 +470,7 @@ export default function AuthPage() {
   };
 
   return (
-    <div className="fixed inset-0 isolate overflow-y-auto overscroll-y-contain bg-gradient-to-br from-[#128C7E] via-[#08776B] to-[#075E54] dark:from-gray-950 dark:via-gray-900 dark:to-gray-800">
+    <div className="fixed inset-0 isolate overflow-y-auto overscroll-y-contain bg-gradient-to-br from-[#128C7E] via-[#08776B] to-[#075E54] dark:from-[#031916] dark:via-[#061f1c] dark:to-[#020d0b]">
       <style>{`
         @keyframes whatsapp-float {
           0%, 100% {
@@ -520,7 +516,7 @@ export default function AuthPage() {
         }
       `}</style>
 
-      {/* Full-page subtle WhatsApp-style background */}
+      {/* Full-page subtle messaging background */}
       <div
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
@@ -725,7 +721,7 @@ export default function AuthPage() {
             </div>
 
             <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">
-              WhatsChat
+              ChatWeaver
             </h1>
 
             <p className="mt-1 text-sm text-white/70">
@@ -733,9 +729,9 @@ export default function AuthPage() {
             </p>
           </header>
 
-          <section className="overflow-hidden rounded-2xl bg-white shadow-2xl shadow-black/20 dark:bg-gray-900">
+          <section className="overflow-hidden rounded-2xl border border-white/10 bg-white shadow-2xl shadow-black/20 dark:border-white/[0.12] dark:bg-[#10231f] dark:shadow-black/50">
             {(view === "login" || view === "register") && (
-              <div className="flex border-b border-gray-100 dark:border-gray-800">
+              <div className="flex border-b border-gray-100 dark:border-white/[0.09]">
                 <button
                   type="button"
                   data-testid="tab-login"
@@ -743,8 +739,8 @@ export default function AuthPage() {
                   aria-selected={view === "login"}
                   className={`flex-1 border-b-2 px-3 py-3.5 text-sm font-semibold transition-colors sm:py-4 ${
                     view === "login"
-                      ? "border-[#128C7E] text-[#128C7E]"
-                      : "border-transparent text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+                      ? "border-[#128C7E] text-[#128C7E] dark:text-emerald-400"
+                      : "border-transparent text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
                   }`}
                 >
                   Sign In
@@ -757,8 +753,8 @@ export default function AuthPage() {
                   aria-selected={view === "register"}
                   className={`flex-1 border-b-2 px-3 py-3.5 text-sm font-semibold transition-colors sm:py-4 ${
                     view === "register"
-                      ? "border-[#128C7E] text-[#128C7E]"
-                      : "border-transparent text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+                      ? "border-[#128C7E] text-[#128C7E] dark:text-emerald-400"
+                      : "border-transparent text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
                   }`}
                 >
                   Create Account
@@ -768,9 +764,7 @@ export default function AuthPage() {
 
             <div
               className={`p-3 ${
-                view === "register"
-                  ? "sm:p-5 md:p-6"
-                  : "sm:p-8"
+                view === "register" ? "sm:p-5 md:p-6" : "sm:p-8"
               }`}
             >
               {view === "login" && (
@@ -783,7 +777,7 @@ export default function AuthPage() {
                       Welcome back
                     </h2>
                     <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
-                      Sign in to continue to WhatsChat.
+                      Sign in to continue to ChatWeaver.
                     </p>
                   </div>
 
@@ -815,7 +809,7 @@ export default function AuthPage() {
                   </Field>
 
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <label className="flex items-center gap-2.5 text-sm text-gray-600 dark:text-gray-400">
+                    <label className="flex items-center gap-2.5 text-sm text-gray-600 dark:text-gray-300">
                       <input
                         data-testid="checkbox-remember-me"
                         type="checkbox"
@@ -862,11 +856,10 @@ export default function AuthPage() {
                       Create your account
                     </h2>
                     <p className="mt-1 text-xs text-gray-500 dark:text-gray-400 sm:text-sm">
-                      Join WhatsChat and start connecting.
+                      Join ChatWeaver and start connecting.
                     </p>
                   </div>
 
-                  {/* Keep two columns on phones and larger screens. */}
                   <div className="grid grid-cols-2 gap-x-2 gap-y-3 sm:gap-x-5 sm:gap-y-4">
                     <Field
                       label="Full Name"
@@ -992,7 +985,7 @@ export default function AuthPage() {
                   </button>
 
                   <div className="text-center">
-                    <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-[#128C7E]/10 text-[#128C7E]">
+                    <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-[#128C7E]/10 text-[#128C7E] dark:bg-emerald-400/10 dark:text-emerald-400">
                       <Mail className="h-7 w-7" />
                     </div>
 
@@ -1093,7 +1086,7 @@ export default function AuthPage() {
                     />
                   </Field>
 
-                  <label className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-400">
+                  <label className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
                     <input
                       type="checkbox"
                       checked={showPassword}
@@ -1138,20 +1131,20 @@ export default function AuthPage() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="verification-title"
-            className="relative my-auto w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl dark:bg-gray-900 sm:p-8"
+            className="relative my-auto w-full max-w-md rounded-2xl border border-gray-200 bg-white p-5 shadow-2xl dark:border-white/[0.12] dark:bg-[#142a25] sm:p-8"
           >
             <button
               type="button"
               onClick={closeVerification}
               disabled={loading}
               aria-label="Close verification popup"
-              className="absolute right-4 top-4 rounded-full p-2 text-gray-400 transition hover:bg-gray-100 hover:text-gray-700 disabled:opacity-50 dark:hover:bg-gray-800 dark:hover:text-white"
+              className="absolute right-4 top-4 rounded-full p-2 text-gray-400 transition hover:bg-gray-100 hover:text-gray-700 disabled:opacity-50 dark:hover:bg-white/10 dark:hover:text-white"
             >
               <X className="h-5 w-5" />
             </button>
 
             <div className="text-center">
-              <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-[#128C7E]/10 text-[#128C7E] sm:h-16 sm:w-16">
+              <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-[#128C7E]/10 text-[#128C7E] dark:bg-emerald-400/10 dark:text-emerald-400 sm:h-16 sm:w-16">
                 <ShieldCheck className="h-7 w-7 sm:h-8 sm:w-8" />
               </div>
 
@@ -1162,13 +1155,13 @@ export default function AuthPage() {
                 Verify your email
               </h2>
 
-              <p className="mt-2 text-sm leading-6 text-gray-500 dark:text-gray-400">
+              <p className="mt-2 text-sm leading-6 text-gray-500 dark:text-gray-300">
                 {verificationMode === "registration"
-                  ? "One more step! Verify your email to finish creating your WhatsChat account."
+                  ? "One more step! Verify your email to finish creating your ChatWeaver account."
                   : "Your account already exists, but your email hasn't been verified. Request a code when you're ready."}
               </p>
 
-              <p className="mt-3 break-all rounded-lg bg-gray-50 px-3 py-2 text-sm font-semibold text-gray-800 dark:bg-gray-800 dark:text-gray-200">
+              <p className="mt-3 break-all rounded-lg bg-gray-50 px-3 py-2 text-sm font-semibold text-gray-800 dark:bg-[#0b1c18] dark:text-gray-200">
                 {verificationEmail}
               </p>
             </div>
@@ -1222,7 +1215,7 @@ export default function AuthPage() {
                     type="button"
                     disabled={loading}
                     onClick={handleSendVerificationCode}
-                    className="w-full rounded-xl py-2 text-sm font-semibold text-[#128C7E] transition hover:bg-[#128C7E]/5 disabled:opacity-50 dark:text-emerald-400"
+                    className="w-full rounded-xl py-2 text-sm font-semibold text-[#128C7E] transition hover:bg-[#128C7E]/5 disabled:opacity-50 dark:text-emerald-400 dark:hover:bg-emerald-400/10"
                   >
                     {loading ? "Please wait..." : "Resend verification code"}
                   </button>
@@ -1241,13 +1234,13 @@ export default function AuthPage() {
 }
 
 const inputCls =
-  "w-full min-w-0 rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-sm text-gray-900 transition focus:outline-none focus:ring-2 focus:ring-[#128C7E] dark:border-gray-700 dark:bg-gray-800 dark:text-white";
+  "w-full min-w-0 rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-sm text-gray-900 transition focus:outline-none focus:ring-2 focus:ring-[#128C7E] dark:border-white/[0.12] dark:bg-[#091b17] dark:text-white dark:placeholder:text-gray-500 dark:focus:border-emerald-500 dark:focus:ring-emerald-500";
 
 const compactInputCls =
-  "w-full min-w-0 rounded-lg border border-gray-200 bg-gray-50 px-2 py-2 text-xs text-gray-900 transition focus:outline-none focus:ring-2 focus:ring-[#128C7E] dark:border-gray-700 dark:bg-gray-800 dark:text-white sm:px-3 sm:py-2.5 sm:text-sm";
+  "w-full min-w-0 rounded-lg border border-gray-200 bg-gray-50 px-2 py-2 text-xs text-gray-900 transition focus:outline-none focus:ring-2 focus:ring-[#128C7E] dark:border-white/[0.12] dark:bg-[#091b17] dark:text-white dark:placeholder:text-gray-500 dark:focus:border-emerald-500 dark:focus:ring-emerald-500 sm:px-3 sm:py-2.5 sm:text-sm";
 
 const submitCls =
-  "mt-2 w-full rounded-xl bg-[#128C7E] py-3 text-sm font-semibold text-white transition-colors hover:bg-[#0f7066] focus:outline-none focus:ring-2 focus:ring-[#128C7E] focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60 sm:text-base";
+  "mt-2 w-full rounded-xl bg-[#128C7E] py-3 text-sm font-semibold text-white transition-colors hover:bg-[#0f7066] focus:outline-none focus:ring-2 focus:ring-[#128C7E] focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60 sm:text-base dark:focus:ring-offset-[#10231f]";
 
 function Field({
   label,
@@ -1267,7 +1260,10 @@ function Field({
       {children}
 
       {error && (
-        <p className="mt-1 break-words text-[10px] text-red-500 sm:text-xs" role="alert">
+        <p
+          className="mt-1 break-words text-[10px] text-red-500 sm:text-xs"
+          role="alert"
+        >
           {error}
         </p>
       )}
@@ -1303,7 +1299,7 @@ function PasswordInput({
         type="button"
         onClick={onToggle}
         aria-label={showPassword ? "Hide password" : "Show password"}
-        className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 sm:right-3"
+        className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 sm:right-3"
       >
         {showPassword ? (
           <EyeOff className="h-4 w-4" />

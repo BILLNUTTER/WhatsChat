@@ -1,4 +1,6 @@
+
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   ArrowLeft,
   Camera,
@@ -145,7 +147,7 @@ async function apiRequest<T>(
     try {
       message = getErrorMessage(await response.json(), message);
     } catch {
-      // Keep the simple fallback message.
+      // Keep the fallback message.
     }
 
     throw new Error(
@@ -190,7 +192,7 @@ function getDisplayName(user: StatusProfile) {
     user.display_name ||
     user.name ||
     user.username ||
-    "WhatsChat user"
+    "ChatWeaver user"
   );
 }
 
@@ -393,16 +395,17 @@ export default function StatusUpdates({
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const audioInputRef = useRef<HTMLInputElement>(null);
 
-  const refreshTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const messageTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const recordingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // Browser timer IDs are numbers, not Node.js Timeout objects.
+  const refreshTimerRef = useRef<number | null>(null);
+  const messageTimerRef = useRef<number | null>(null);
+  const recordingTimerRef = useRef<number | null>(null);
+  const viewerAdvanceTimerRef = useRef<number | null>(null);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordingChunksRef = useRef<Blob[]>([]);
   const recordingStreamRef = useRef<MediaStream | null>(null);
 
   const pendingPreviewRef = useRef<string | null>(null);
-  const pendingDraftRef = useRef<StatusDraft | null>(null);
   const pendingStatusIdRef = useRef<string | null>(null);
   const publishingRef = useRef(false);
 
@@ -420,12 +423,13 @@ export default function StatusUpdates({
   const showMessage = useCallback((message: string) => {
     setSuccessMessage(message);
 
-    if (messageTimerRef.current) {
-      clearTimeout(messageTimerRef.current);
+    if (messageTimerRef.current !== null) {
+      window.clearTimeout(messageTimerRef.current);
     }
 
-    messageTimerRef.current = setTimeout(() => {
+    messageTimerRef.current = window.setTimeout(() => {
       setSuccessMessage("");
+      messageTimerRef.current = null;
     }, 2500);
   }, []);
 
@@ -460,16 +464,36 @@ export default function StatusUpdates({
   useEffect(() => {
     void loadFeed();
 
-    refreshTimerRef.current = setInterval(() => {
+    refreshTimerRef.current = window.setInterval(() => {
       void loadFeed(true);
     }, REFRESH_INTERVAL);
 
     return () => {
-      if (refreshTimerRef.current) clearInterval(refreshTimerRef.current);
-      if (messageTimerRef.current) clearTimeout(messageTimerRef.current);
-      if (recordingTimerRef.current) clearInterval(recordingTimerRef.current);
+      if (refreshTimerRef.current !== null) {
+        window.clearInterval(refreshTimerRef.current);
+        refreshTimerRef.current = null;
+      }
+
+      if (messageTimerRef.current !== null) {
+        window.clearTimeout(messageTimerRef.current);
+        messageTimerRef.current = null;
+      }
+
+      if (recordingTimerRef.current !== null) {
+        window.clearInterval(recordingTimerRef.current);
+        recordingTimerRef.current = null;
+      }
+
+      if (viewerAdvanceTimerRef.current !== null) {
+        window.clearTimeout(viewerAdvanceTimerRef.current);
+        viewerAdvanceTimerRef.current = null;
+      }
 
       recordingStreamRef.current?.getTracks().forEach((track) => track.stop());
+
+      if (mediaRecorderRef.current?.state === "recording") {
+        mediaRecorderRef.current.stop();
+      }
 
       if (pendingPreviewRef.current) {
         URL.revokeObjectURL(pendingPreviewRef.current);
@@ -477,6 +501,49 @@ export default function StatusUpdates({
       }
     };
   }, [loadFeed]);
+
+  // Lock background scrolling while the status viewer is open.
+  useEffect(() => {
+    if (!viewer) return;
+
+    const previousOverflow = document.body.style.overflow;
+    const previousTouchAction = document.body.style.touchAction;
+
+    document.body.style.overflow = "hidden";
+    document.body.style.touchAction = "none";
+
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.body.style.touchAction = previousTouchAction;
+    };
+  }, [Boolean(viewer)]);
+
+  // Allow Escape and arrow keys to control the status viewer.
+  useEffect(() => {
+    if (!viewer) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setViewer(null);
+        setMenuStatus(null);
+        setViewerPaused(false);
+      }
+
+      if (event.key === "ArrowRight") {
+        moveViewer(1);
+      }
+
+      if (event.key === "ArrowLeft") {
+        moveViewer(-1);
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [Boolean(viewer)]);
 
   useEffect(() => {
     if (!selectedFile) {
@@ -490,8 +557,6 @@ export default function StatusUpdates({
     return () => URL.revokeObjectURL(objectUrl);
   }, [selectedFile]);
 
-  // Show the newest active image status in My Status.
-  // If there is no image status, the profile picture is used instead.
   useEffect(() => {
     if (!latestOwnImageStatus) {
       setOwnStatusImageUrl(null);
@@ -534,10 +599,6 @@ export default function StatusUpdates({
     };
   }, [latestOwnImageStatus?.id]);
 
-  // Load media for the currently displayed status.
-  // Text is immediately ready.
-  // Images are ready only after the actual image has loaded.
-  // Audio is ready only when the browser can play it.
   useEffect(() => {
     if (!currentStatus) {
       setViewerMediaUrl(null);
@@ -564,6 +625,7 @@ export default function StatusUpdates({
     ) {
       setViewerMediaUrl(pendingPreviewRef.current);
       setViewerMediaLoading(false);
+      setViewerReady(true);
       return;
     }
 
@@ -697,7 +759,7 @@ export default function StatusUpdates({
 
         const file = new File(
           [blob],
-          `whatschat-audio-status.${extension}`,
+          `chatweaver-audio-status.${extension}`,
           { type: mimeType },
         );
 
@@ -706,8 +768,8 @@ export default function StatusUpdates({
 
         setRecording(false);
 
-        if (recordingTimerRef.current) {
-          clearInterval(recordingTimerRef.current);
+        if (recordingTimerRef.current !== null) {
+          window.clearInterval(recordingTimerRef.current);
           recordingTimerRef.current = null;
         }
 
@@ -729,7 +791,7 @@ export default function StatusUpdates({
       setRecording(true);
       setRecordingSeconds(0);
 
-      recordingTimerRef.current = setInterval(() => {
+      recordingTimerRef.current = window.setInterval(() => {
         setRecordingSeconds((seconds) => seconds + 1);
       }, 1000);
     } catch (err) {
@@ -805,7 +867,7 @@ export default function StatusUpdates({
         try {
           message = getErrorMessage(await response.json(), message);
         } catch {
-          // Keep the simple fallback message.
+          // Keep the fallback message.
         }
 
         throw new Error(message);
@@ -839,7 +901,6 @@ export default function StatusUpdates({
         const uploaded = await uploadMedia(draft.file, draft.type);
         mediaId = uploaded.media_id;
         draft.mediaId = mediaId;
-        pendingDraftRef.current = draft;
       }
 
       await apiRequest(API, {
@@ -895,7 +956,6 @@ export default function StatusUpdates({
       }
 
       pendingStatusIdRef.current = null;
-      pendingDraftRef.current = null;
 
       showMessage("Status posted successfully");
     } catch (err) {
@@ -953,7 +1013,6 @@ export default function StatusUpdates({
     }
 
     pendingStatusIdRef.current = temporaryStatus.id;
-    pendingDraftRef.current = draft;
 
     const existingStatuses = feed.my_statuses.filter(isStatusActive);
 
@@ -976,7 +1035,7 @@ export default function StatusUpdates({
     });
 
     setViewerElapsed(0);
-    setViewerReady(false);
+    setViewerReady(composer === "text");
     setViewerPaused(false);
 
     setComposer(null);
@@ -1069,6 +1128,11 @@ export default function StatusUpdates({
   ]);
 
   const moveViewer = useCallback((direction: -1 | 1) => {
+    if (viewerAdvanceTimerRef.current !== null) {
+      window.clearTimeout(viewerAdvanceTimerRef.current);
+      viewerAdvanceTimerRef.current = null;
+    }
+
     setViewer((current) => {
       if (!current) return current;
 
@@ -1094,27 +1158,35 @@ export default function StatusUpdates({
     setViewerPaused(false);
   }, []);
 
-  // The timer cannot run while an image is still loading.
-  // It starts only after onLoad sets viewerReady to true.
   useEffect(() => {
     if (!viewer || !viewerReady || viewerPaused || !currentStatus) {
       return;
     }
 
-    const interval = setInterval(() => {
+    const interval: number = window.setInterval(() => {
       setViewerElapsed((elapsed) => {
         const next = Math.min(elapsed + 50, STATUS_DURATION);
 
         if (next >= STATUS_DURATION) {
-          clearInterval(interval);
-          window.setTimeout(() => moveViewer(1), 0);
+          window.clearInterval(interval);
+
+          if (viewerAdvanceTimerRef.current !== null) {
+            window.clearTimeout(viewerAdvanceTimerRef.current);
+          }
+
+          viewerAdvanceTimerRef.current = window.setTimeout(() => {
+            moveViewer(1);
+            viewerAdvanceTimerRef.current = null;
+          }, 0);
         }
 
         return next;
       });
     }, 50);
 
-    return () => clearInterval(interval);
+    return () => {
+      window.clearInterval(interval);
+    };
   }, [
     viewer?.index,
     viewer?.statuses.length,
@@ -1738,249 +1810,266 @@ export default function StatusUpdates({
                 }
                 className="flex items-center gap-2 rounded-full bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                <Send size={16} />
-                Share status
+                {posting || uploading ? (
+                  <Loader2 size={16} className="animate-spin" />
+                ) : (
+                  <Send size={16} />
+                )}
+                {uploading ? "Uploading..." : posting ? "Sharing..." : "Share status"}
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {viewer && currentStatus && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black">
-          <div className="relative flex h-full w-full max-w-2xl flex-col bg-gray-950 sm:h-[94vh] sm:rounded-xl">
-            <div className="absolute left-0 right-0 top-0 z-30 p-4">
-              <StatusProgress
-                statuses={viewer.statuses}
-                activeIndex={viewer.index}
-                elapsed={viewerElapsed}
-              />
+      {/* Render the viewer outside the app layout so no parent stacking
+          context, transform, or overflow rule can cover or clip it. */}
+      {viewer &&
+        currentStatus &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[2147483647] isolate flex h-[100dvh] min-h-[100dvh] w-screen items-center justify-center overflow-hidden overscroll-none bg-black"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Status viewer"
+          >
+            <div className="relative flex h-full w-full max-w-2xl flex-col overflow-hidden bg-gray-950 sm:h-[94dvh] sm:rounded-xl">
+              <div className="absolute left-0 right-0 top-0 z-30 p-4">
+                <StatusProgress
+                  statuses={viewer.statuses}
+                  activeIndex={viewer.index}
+                  elapsed={viewerElapsed}
+                />
 
-              <div className="mt-4 flex items-center gap-3">
-                {viewer.own ? (
-                  <div className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-gray-700 text-sm font-bold text-white">
-                    {ownStatusImageUrl ? (
-                      <img
-                        src={ownStatusImageUrl}
-                        alt=""
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      getInitials(getDisplayName(myProfile))
-                    )}
-                  </div>
-                ) : (
-                  <span className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-gray-700 text-xs font-bold text-white">
-                    {getAvatar(viewer.user) ? (
-                      <img
-                        src={getAvatar(viewer.user) || ""}
-                        alt=""
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      getInitials(getDisplayName(viewer.user))
-                    )}
-                  </span>
-                )}
-
-                <div className="min-w-0 flex-1 text-white">
-                  <p className="truncate text-sm font-semibold">
-                    {viewer.own ? "My status" : getDisplayName(viewer.user)}
-                  </p>
-                  <p className="text-xs text-white/70">
-                    {formatTime(currentStatus.created_at)}
-                  </p>
-                </div>
-
-                {viewer.own && (
-                  <div className="relative">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setMenuStatus(
-                          menuStatus === currentStatus.id
-                            ? null
-                            : currentStatus.id,
-                        )
-                      }
-                      className="rounded-full p-2 text-white hover:bg-white/10"
-                      aria-label="Status options"
-                    >
-                      <MoreVertical size={21} />
-                    </button>
-
-                    {menuStatus === currentStatus.id && (
-                      <div className="absolute right-0 top-11 z-40 w-44 overflow-hidden rounded-xl bg-white py-1 text-gray-900 shadow-xl dark:bg-gray-800 dark:text-white">
-                        <button
-                          type="button"
-                          disabled={
-                            deleting ||
-                            currentStatus.id.startsWith("pending-")
-                          }
-                          onClick={() => void deleteStatus(currentStatus)}
-                          className="flex w-full items-center gap-3 px-4 py-3 text-left text-sm text-red-600 hover:bg-gray-100 disabled:opacity-50 dark:hover:bg-gray-700"
-                        >
-                          <Trash2 size={16} />
-                          Delete status
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => setViewer(null)}
-                  className="rounded-full p-2 text-white hover:bg-white/10"
-                  aria-label="Close viewer"
-                >
-                  <X size={22} />
-                </button>
-              </div>
-            </div>
-
-            <div
-              className="absolute inset-x-0 bottom-16 top-20 z-10 flex"
-              onPointerDown={handleViewerPointerDown}
-              onPointerUp={handleViewerPointerUp}
-              onPointerCancel={handleViewerPointerUp}
-              onPointerLeave={handleViewerPointerLeave}
-              onContextMenu={(event) => event.preventDefault()}
-            >
-              <button
-                type="button"
-                onClick={() => {
-                  if (wasLongPressRef.current) {
-                    wasLongPressRef.current = false;
-                    return;
-                  }
-
-                  moveViewer(-1);
-                }}
-                className="h-full w-1/2 touch-pan-y"
-                aria-label="Previous status"
-              />
-
-              <button
-                type="button"
-                onClick={() => {
-                  if (wasLongPressRef.current) {
-                    wasLongPressRef.current = false;
-                    return;
-                  }
-
-                  moveViewer(1);
-                }}
-                className="h-full w-1/2 touch-pan-y"
-                aria-label="Next status"
-              />
-            </div>
-
-            <div className="pointer-events-none relative z-0 flex flex-1 items-center justify-center overflow-hidden px-5 py-24">
-              {currentStatus.type === "text" && (
-                <div className="max-h-full max-w-full overflow-y-auto px-6 text-center text-3xl font-bold leading-relaxed text-white">
-                  {currentStatus.text}
-                </div>
-              )}
-
-              {(currentStatus.type === "image" ||
-                currentStatus.type === "audio") && (
-                <div className="flex w-full flex-col items-center justify-center">
-                  {viewerMediaLoading && (
-                    <Loader2
-                      size={32}
-                      className="animate-spin text-white"
-                    />
+                <div className="mt-4 flex items-center gap-3">
+                  {viewer.own ? (
+                    <div className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-gray-700 text-sm font-bold text-white">
+                      {ownStatusImageUrl ? (
+                        <img
+                          src={ownStatusImageUrl}
+                          alt=""
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        getInitials(getDisplayName(myProfile))
+                      )}
+                    </div>
+                  ) : (
+                    <span className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-gray-700 text-xs font-bold text-white">
+                      {getAvatar(viewer.user) ? (
+                        <img
+                          src={getAvatar(viewer.user) || ""}
+                          alt=""
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        getInitials(getDisplayName(viewer.user))
+                      )}
+                    </span>
                   )}
 
-                  {viewerMediaError && (
-                    <p className="rounded-xl bg-white/10 px-4 py-3 text-center text-sm text-white">
-                      {viewerMediaError}
+                  <div className="min-w-0 flex-1 text-white">
+                    <p className="truncate text-sm font-semibold">
+                      {viewer.own ? "My status" : getDisplayName(viewer.user)}
                     </p>
-                  )}
+                    <p className="text-xs text-white/70">
+                      {formatTime(currentStatus.created_at)}
+                    </p>
+                  </div>
 
-                  {currentStatus.type === "image" && viewerMediaUrl && (
-                    <img
-                      src={viewerMediaUrl}
-                      alt="Status"
-                      onLoad={() => {
-                        setViewerReady(true);
-                        setViewerElapsed(0);
-                      }}
-                      onError={() => {
-                        setViewerReady(false);
-                        setViewerMediaError("Failed to display this image");
-                      }}
-                      className="max-h-full max-w-full object-contain"
-                    />
-                  )}
+                  {viewer.own && (
+                    <div className="relative">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setMenuStatus(
+                            menuStatus === currentStatus.id
+                              ? null
+                              : currentStatus.id,
+                          )
+                        }
+                        className="rounded-full p-2 text-white hover:bg-white/10"
+                        aria-label="Status options"
+                      >
+                        <MoreVertical size={21} />
+                      </button>
 
-                  {currentStatus.type === "audio" && viewerMediaUrl && (
-                    <div className="pointer-events-auto w-full max-w-sm rounded-2xl bg-gray-900 p-6 text-center text-white">
-                      <div className="mx-auto mb-5 flex h-20 w-20 items-center justify-center rounded-full bg-violet-600">
-                        <Headphones size={38} />
-                      </div>
-
-                      <h3 className="mb-5 font-semibold">Audio status</h3>
-
-                      <audio
-                        controls
-                        autoPlay
-                        src={viewerMediaUrl}
-                        onCanPlay={() => setViewerReady(true)}
-                        className="w-full"
-                      />
+                      {menuStatus === currentStatus.id && (
+                        <div className="absolute right-0 top-11 z-40 w-44 overflow-hidden rounded-xl bg-white py-1 text-gray-900 shadow-xl dark:bg-gray-800 dark:text-white">
+                          <button
+                            type="button"
+                            disabled={
+                              deleting ||
+                              currentStatus.id.startsWith("pending-")
+                            }
+                            onClick={() => void deleteStatus(currentStatus)}
+                            className="flex w-full items-center gap-3 px-4 py-3 text-left text-sm text-red-600 hover:bg-gray-100 disabled:opacity-50 dark:hover:bg-gray-700"
+                          >
+                            <Trash2 size={16} />
+                            Delete status
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setViewer(null);
+                      setMenuStatus(null);
+                    }}
+                    className="rounded-full p-2 text-white hover:bg-white/10"
+                    aria-label="Close viewer"
+                  >
+                    <X size={22} />
+                  </button>
+                </div>
+              </div>
+
+              <div
+                className="absolute inset-x-0 bottom-16 top-20 z-10 flex touch-pan-y"
+                onPointerDown={handleViewerPointerDown}
+                onPointerUp={handleViewerPointerUp}
+                onPointerCancel={handleViewerPointerUp}
+                onPointerLeave={handleViewerPointerLeave}
+                onContextMenu={(event) => event.preventDefault()}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (wasLongPressRef.current) {
+                      wasLongPressRef.current = false;
+                      return;
+                    }
+
+                    moveViewer(-1);
+                  }}
+                  className="h-full w-1/2 touch-pan-y"
+                  aria-label="Previous status"
+                />
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (wasLongPressRef.current) {
+                      wasLongPressRef.current = false;
+                      return;
+                    }
+
+                    moveViewer(1);
+                  }}
+                  className="h-full w-1/2 touch-pan-y"
+                  aria-label="Next status"
+                />
+              </div>
+
+              <div className="pointer-events-none relative z-0 flex flex-1 items-center justify-center overflow-hidden px-5 py-24">
+                {currentStatus.type === "text" && (
+                  <div className="max-h-full max-w-full overflow-y-auto px-6 text-center text-3xl font-bold leading-relaxed text-white">
+                    {currentStatus.text}
+                  </div>
+                )}
+
+                {(currentStatus.type === "image" ||
+                  currentStatus.type === "audio") && (
+                  <div className="flex w-full flex-col items-center justify-center">
+                    {viewerMediaLoading && (
+                      <Loader2
+                        size={32}
+                        className="animate-spin text-white"
+                      />
+                    )}
+
+                    {viewerMediaError && (
+                      <p className="rounded-xl bg-white/10 px-4 py-3 text-center text-sm text-white">
+                        {viewerMediaError}
+                      </p>
+                    )}
+
+                    {currentStatus.type === "image" && viewerMediaUrl && (
+                      <img
+                        src={viewerMediaUrl}
+                        alt="Status"
+                        onLoad={() => {
+                          setViewerReady(true);
+                          setViewerElapsed(0);
+                        }}
+                        onError={() => {
+                          setViewerReady(false);
+                          setViewerMediaError("Failed to display this image");
+                        }}
+                        className="max-h-full max-w-full object-contain"
+                      />
+                    )}
+
+                    {currentStatus.type === "audio" && viewerMediaUrl && (
+                      <div className="pointer-events-auto w-full max-w-sm rounded-2xl bg-gray-900 p-6 text-center text-white">
+                        <div className="mx-auto mb-5 flex h-20 w-20 items-center justify-center rounded-full bg-violet-600">
+                          <Headphones size={38} />
+                        </div>
+
+                        <h3 className="mb-5 font-semibold">Audio status</h3>
+
+                        <audio
+                          controls
+                          autoPlay
+                          src={viewerMediaUrl}
+                          onCanPlay={() => setViewerReady(true)}
+                          className="w-full"
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {viewerPaused && (
+                <div className="pointer-events-none absolute left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2 rounded-full bg-black/50 px-4 py-2 text-xs font-semibold text-white">
+                  Paused
                 </div>
               )}
-            </div>
 
-            {viewerPaused && (
-              <div className="pointer-events-none absolute left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2 rounded-full bg-black/50 px-4 py-2 text-xs font-semibold text-white">
-                Paused
-              </div>
-            )}
+              {currentStatus.id === pendingStatusIdRef.current && (
+                <div className="absolute bottom-20 left-1/2 z-30 -translate-x-1/2 rounded-full bg-black/60 px-4 py-2 text-xs font-medium text-white">
+                  {uploading
+                    ? "Uploading your update..."
+                    : posting
+                      ? "Publishing..."
+                      : "Preparing update..."}
+                </div>
+              )}
 
-            {currentStatus.id === pendingStatusIdRef.current && (
-              <div className="absolute bottom-20 left-1/2 z-30 -translate-x-1/2 rounded-full bg-black/60 px-4 py-2 text-xs font-medium text-white">
-                {uploading
-                  ? "Uploading your update..."
-                  : posting
-                    ? "Publishing..."
-                    : "Preparing update..."}
-              </div>
-            )}
+              <div className="absolute bottom-0 left-0 right-0 z-30 flex items-center justify-between bg-gradient-to-t from-black/80 to-transparent px-5 py-5 text-white">
+                <span className="text-xs text-white/70">
+                  {viewer.index + 1} of {viewer.statuses.length}
+                </span>
 
-            <div className="absolute bottom-0 left-0 right-0 z-30 flex items-center justify-between bg-gradient-to-t from-black/80 to-transparent px-5 py-5 text-white">
-              <span className="text-xs text-white/70">
-                {viewer.index + 1} of {viewer.statuses.length}
-              </span>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => moveViewer(-1)}
+                    disabled={viewer.index === 0}
+                    className="rounded-full bg-white/10 p-2 hover:bg-white/20 disabled:opacity-30"
+                    aria-label="Previous"
+                  >
+                    <ChevronLeft size={20} />
+                  </button>
 
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => moveViewer(-1)}
-                  disabled={viewer.index === 0}
-                  className="rounded-full bg-white/10 p-2 hover:bg-white/20 disabled:opacity-30"
-                  aria-label="Previous"
-                >
-                  <ChevronLeft size={20} />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => moveViewer(1)}
-                  className="rounded-full bg-white/10 p-2 hover:bg-white/20"
-                  aria-label="Next"
-                >
-                  <ChevronRight size={20} />
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => moveViewer(1)}
+                    className="rounded-full bg-white/10 p-2 hover:bg-white/20"
+                    aria-label="Next"
+                  >
+                    <ChevronRight size={20} />
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

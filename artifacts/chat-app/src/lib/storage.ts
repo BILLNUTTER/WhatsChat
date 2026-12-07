@@ -1,4 +1,3 @@
-
 import type { DBConversation, DBMessage, DBUser } from "./database.types";
 import { getUnreadMessageCounts as fetchUnreadMessageCounts } from "@workspace/api-client-react";
 import type { UnreadMessageCount } from "@workspace/api-client-react";
@@ -163,7 +162,6 @@ export async function uploadMedia(
       },
     );
   } catch (error) {
-    // The unfinished upload is automatically cleaned up after its expiry.
     throw error;
   }
 }
@@ -213,6 +211,15 @@ export type MessageResult = {
 export type AccountDeletionRequestResult = {
   message: string;
   cooldownSeconds?: number;
+};
+
+export type ConversationActionResult = {
+  success: true;
+};
+
+export type ConversationReadStatusResult = {
+  success: true;
+  read: boolean;
 };
 
 export function getMongoToken() {
@@ -381,10 +388,24 @@ export function deleteUser(id: string): Promise<void> {
   });
 }
 
-export function getConversations(userId: string): Promise<DBConversation[]> {
-  return api<DBConversation[]>(
-    `/conversations?userId=${encodeURIComponent(userId)}`,
-  );
+/**
+ * Get the signed-in user's conversations.
+ * archived=false returns active chats.
+ * archived=true returns archived chats.
+ */
+export function getConversations(
+  userId: string,
+  archived = false,
+): Promise<DBConversation[]> {
+  const params = new URLSearchParams({
+    userId,
+  });
+
+  if (archived) {
+    params.set("archived", "true");
+  }
+
+  return api<DBConversation[]>(`/conversations?${params.toString()}`);
 }
 
 export function createConversation(
@@ -405,6 +426,68 @@ export function updateConversation(
     {
       method: "PATCH",
       body: JSON.stringify(update),
+    },
+  );
+}
+
+/**
+ * Archive a conversation for the current user.
+ * Other participants will still see the conversation.
+ */
+export function archiveConversation(
+  conversationId: string,
+): Promise<ConversationActionResult> {
+  return api<ConversationActionResult>(
+    `/conversations/${encodeURIComponent(conversationId)}/archive`,
+    {
+      method: "POST",
+      body: JSON.stringify({}),
+    },
+  );
+}
+
+/**
+ * Restore an archived conversation to the current user's main chat list.
+ */
+export function unarchiveConversation(
+  conversationId: string,
+): Promise<ConversationActionResult> {
+  return api<ConversationActionResult>(
+    `/conversations/${encodeURIComponent(conversationId)}/unarchive`,
+    {
+      method: "POST",
+      body: JSON.stringify({}),
+    },
+  );
+}
+
+/**
+ * Delete a conversation only from the current user's chat list.
+ * Other participants' conversations are not deleted.
+ */
+export function deleteConversation(
+  conversationId: string,
+): Promise<void> {
+  return api<void>(
+    `/conversations/${encodeURIComponent(conversationId)}`,
+    {
+      method: "DELETE",
+    },
+  );
+}
+
+/**
+ * Set the current user's read status for a conversation.
+ */
+export function setConversationReadStatus(
+  conversationId: string,
+  read: boolean,
+): Promise<ConversationReadStatusResult> {
+  return api<ConversationReadStatusResult>(
+    `/conversations/${encodeURIComponent(conversationId)}/read-status`,
+    {
+      method: "POST",
+      body: JSON.stringify({ read }),
     },
   );
 }

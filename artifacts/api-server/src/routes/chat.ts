@@ -196,11 +196,17 @@ async function hideMessageForUser(
   );
 }
 
+/*
+ * Storage health.
+ */
 router.get("/storage-health", async (_req, res) => {
   const mode = await getStorageMode();
   res.json({ mode, available: Boolean(await getMongoDb()) });
 });
 
+/*
+ * User routes.
+ */
 router.get("/users/:id", async (req, res) => {
   const db = await getMongoDb();
   if (!db) return res.status(503).json({ error: "MongoDB unavailable" });
@@ -252,6 +258,7 @@ router.get("/users", async (req, res) => {
   const filter: Document = {};
 
   if (ids.length) filter.id = { $in: ids };
+
   if (exclude.length) {
     filter.id = { ...(filter.id ?? {}), $nin: exclude };
   }
@@ -373,18 +380,8 @@ router.patch("/users/:id", async (req, res) => {
 
 /*
  * Permanently delete the signed-in user's account.
- *
  * A successful email verification must first create an authorization
- * document in account_deletion_authorizations:
- *
- * {
- *   user_id: "<signed-in user id>",
- *   expires_at: Date
- * }
- *
- * The authorization is consumed before any account data is deleted.
- * Calling this endpoint without a valid authorization cannot delete
- * the account.
+ * document in account_deletion_authorizations.
  */
 router.delete("/users/:id", async (req, res) => {
   const userId = readSessionUserId(req);
@@ -396,7 +393,6 @@ router.delete("/users/:id", async (req, res) => {
   const db = await getMongoDb();
   if (!db) return res.status(503).json({ error: "MongoDB unavailable" });
 
-  // Atomically consume an unexpired authorization belonging to this user.
   const authorization = await db.collection(
     "account_deletion_authorizations",
   ).deleteOne({
@@ -457,16 +453,38 @@ router.delete("/users/:id", async (req, res) => {
   return res.status(204).send();
 });
 
+/*
+ * Get conversations belonging to the signed-in user.
+ * ?archived=true returns archived conversations.
+ * The default returns active conversations.
+ */
 router.get("/conversations", async (req, res) => {
+  const userId = readSessionUserId(req);
+
+  if (!userId) {
+    return res.status(401).json({ error: "Sign-in required." });
+  }
+
+  if (
+    typeof req.query.userId === "string" &&
+    req.query.userId !== userId
+  ) {
+    return res.status(403).json({ error: "Chat access denied." });
+  }
+
   const db = await getMongoDb();
   if (!db) return res.status(503).json({ error: "MongoDB unavailable" });
 
-  const userId = String(req.query.userId ?? "");
+  const archivedOnly = req.query.archived === "true";
   const cutoff = new Date(Date.now() - MESSAGE_LIFETIME_MS);
   const cutoffIso = cutoff.toISOString();
 
   const conversations = await db.collection("conversations").find({
     participants: userId,
+    deleted_by: { $nin: [userId] },
+    ...(archivedOnly
+      ? { archived_by: userId }
+      : { archived_by: { $nin: [userId] } }),
     $or: [
       { updated_at: { $gt: cutoff } },
       { updated_at: { $gt: cutoffIso } },
@@ -478,22 +496,38 @@ router.get("/conversations", async (req, res) => {
   return res.json(conversations.map(cleanDocument));
 });
 
+/*
+ * Create a conversation.
+ */
 router.post("/conversations", async (req, res) => {
+  const userId = readSessionUserId(req);
+
+  if (!userId) {
+    return res.status(401).json({ error: "Sign-in required." });
+  }
+
   const db = await getMongoDb();
   if (!db) return res.status(503).json({ error: "MongoDB unavailable" });
 
   const input = req.body as Record<string, unknown>;
+  const participants = Array.isArray(input.participants)
+    ? [...new Set(input.participants.map(String))]
+    : [];
+
+  if (!participants.includes(userId)) {
+    return res.status(403).json({ error: "Chat access denied." });
+  }
 
   const conversation = {
     id: String(input.id ?? randomUUID()),
-    participants: Array.isArray(input.participants)
-      ? input.participants.map(String)
-      : [],
+    participants,
     last_message: (input.last_message as string | null) ?? null,
     last_message_at: iso(input.last_message_at ?? now()),
     unread_by: Array.isArray(input.unread_by)
       ? input.unread_by.map(String)
       : [],
+    archived_by: [] as string[],
+    deleted_by: [] as string[],
     is_admin_chat: Boolean(input.is_admin_chat ?? false),
     is_group: Boolean(input.is_group ?? false),
     group_name: (input.group_name as string | null) ?? null,
@@ -510,27 +544,249 @@ router.post("/conversations", async (req, res) => {
   return res.status(201).json(conversation);
 });
 
+/*
+ * Update a conversation only when the signed-in user participates.
+ * Per-user archive and deletion fields cannot be changed here.
+ */
 router.patch("/conversations/:id", async (req, res) => {
+  const userId = readSessionUserId(req);
+
+  if (!userId) {
+    return res.status(401).json({ error: "Sign-in required." });
+  }
+
   const db = await getMongoDb();
   if (!db) return res.status(503).json({ error: "MongoDB unavailable" });
 
-  const update: Record<string, unknown> = {
-    ...(req.body as Record<string, unknown>),
-    updated_at: now(),
-  };
+  const conversation = await getAuthorizedConversation(
+    db,
+    req.params.id,
+    userId,
+  );
 
-  delete update.id;
+  if (!conversation) {
+    return res.status(403).json({ error: "Chat access denied." });
+  }
+
+  const input = req.body as Record<string, unknown>;
+  const update: Record<string, unknown> = {};
+
+  for (const field of [
+    "last_message",
+    "last_message_at",
+    "unread_by",
+    "is_group",
+    "group_name",
+    "group_photo",
+    "invite_token",
+    "disappearing_messages",
+  ]) {
+    if (field in input) update[field] = input[field];
+  }
+
+  if ("unread_by" in update) {
+    if (!Array.isArray(update.unread_by)) {
+      return res.status(400).json({ error: "Invalid conversation update." });
+    }
+
+    update.unread_by = [...new Set(
+      (update.unread_by as unknown[]).map(String),
+    )];
+  }
+
+  update.updated_at = now();
 
   await db.collection("conversations").updateOne(
-    { id: req.params.id },
+    {
+      id: req.params.id,
+      participants: userId,
+    },
     { $set: update },
   );
 
   return res.json(
     cleanDocument(
-      await db.collection("conversations").findOne({ id: req.params.id }),
+      await db.collection("conversations").findOne({
+        id: req.params.id,
+        participants: userId,
+      }),
     ),
   );
+});
+
+/*
+ * Archive a conversation for the signed-in user only.
+ */
+router.post("/conversations/:id/archive", async (req, res) => {
+  const userId = readSessionUserId(req);
+
+  if (!userId) {
+    return res.status(401).json({ error: "Sign-in required." });
+  }
+
+  const db = await getMongoDb();
+  if (!db) return res.status(503).json({ error: "MongoDB unavailable" });
+
+  const result = await db.collection("conversations").updateOne(
+    {
+      id: req.params.id,
+      participants: userId,
+      deleted_by: { $nin: [userId] },
+    },
+    {
+      $addToSet: { archived_by: userId },
+      $set: { updated_at: now() },
+    },
+  );
+
+  if (result.matchedCount === 0) {
+    return res.status(404).json({ error: "Chat not found." });
+  }
+
+  return res.json({ success: true });
+});
+
+/*
+ * Restore an archived conversation for the signed-in user only.
+ */
+router.post("/conversations/:id/unarchive", async (req, res) => {
+  const userId = readSessionUserId(req);
+
+  if (!userId) {
+    return res.status(401).json({ error: "Sign-in required." });
+  }
+
+  const db = await getMongoDb();
+  if (!db) return res.status(503).json({ error: "MongoDB unavailable" });
+
+  const result = await db.collection("conversations").updateOne(
+    {
+      id: req.params.id,
+      participants: userId,
+      deleted_by: { $nin: [userId] },
+    },
+    {
+      // MongoDB $pull uses a condition to match the array element.
+      $pull: { archived_by: { $in: [userId] } } as any,
+      $set: { updated_at: now() },
+    },
+  );
+
+  if (result.matchedCount === 0) {
+    return res.status(404).json({ error: "Chat not found." });
+  }
+
+  return res.json({ success: true });
+});
+
+/*
+ * Delete a conversation from the signed-in user's list only.
+ * The conversation and messages remain available to other participants.
+ */
+router.delete("/conversations/:id", async (req, res) => {
+  const userId = readSessionUserId(req);
+
+  if (!userId) {
+    return res.status(401).json({ error: "Sign-in required." });
+  }
+
+  const db = await getMongoDb();
+  if (!db) return res.status(503).json({ error: "MongoDB unavailable" });
+
+  const result = await db.collection("conversations").updateOne(
+    {
+      id: req.params.id,
+      participants: userId,
+      deleted_by: { $nin: [userId] },
+    },
+    {
+      $addToSet: { deleted_by: userId },
+      $pull: { archived_by: { $in: [userId] } } as any,
+      $set: { updated_at: now() },
+    },
+  );
+
+  if (result.matchedCount === 0) {
+    return res.status(404).json({ error: "Chat not found." });
+  }
+
+  await db.collection("user_deleted_messages").deleteMany({
+    user_id: userId,
+    conversation_id: req.params.id,
+  });
+
+  return res.status(204).send();
+});
+
+/*
+ * Mark a conversation read or unread for the signed-in user.
+ */
+router.post("/conversations/:id/read-status", async (req, res) => {
+  const userId = readSessionUserId(req);
+
+  if (!userId) {
+    return res.status(401).json({ error: "Sign-in required." });
+  }
+
+  const isRead = req.body?.read;
+
+  if (typeof isRead !== "boolean") {
+    return res.status(400).json({ error: "Invalid read status." });
+  }
+
+  const db = await getMongoDb();
+  if (!db) return res.status(503).json({ error: "MongoDB unavailable" });
+
+  const conversation = await getAuthorizedConversation(
+    db,
+    req.params.id,
+    userId,
+  );
+
+  if (!conversation) {
+    return res.status(404).json({ error: "Chat not found." });
+  }
+
+  if (isRead) {
+    await db.collection("conversations").updateOne(
+      { id: req.params.id, participants: userId },
+      {
+        $pull: { unread_by: { $in: [userId] } } as any,
+        $set: { updated_at: now() },
+      },
+    );
+
+    const incomingMessages = await db.collection("messages")
+      .find({
+        conversation_id: req.params.id,
+        sender_id: { $ne: userId },
+        read_by: { $ne: userId },
+      })
+      .project({ id: 1 })
+      .toArray();
+
+    const messageIds = incomingMessages.map(message => String(message.id));
+
+    if (messageIds.length > 0) {
+      await db.collection("messages").updateMany(
+        { id: { $in: messageIds } },
+        {
+          $addToSet: { read_by: userId },
+          $set: { updated_at: now().toISOString() },
+        },
+      );
+    }
+  } else {
+    await db.collection("conversations").updateOne(
+      { id: req.params.id, participants: userId },
+      {
+        $addToSet: { unread_by: userId },
+        $set: { updated_at: now() },
+      },
+    );
+  }
+
+  return res.json({ success: true, read: isRead });
 });
 
 /*
@@ -595,6 +851,9 @@ router.post("/conversations/:id/clear", async (req, res) => {
   });
 });
 
+/*
+ * Unread message counts.
+ */
 router.get("/messages/unread-counts", async (req, res): Promise<void> => {
   const userId = readSessionUserId(req);
 
@@ -611,7 +870,10 @@ router.get("/messages/unread-counts", async (req, res): Promise<void> => {
   }
 
   const conversations = await db.collection("conversations")
-    .find({ participants: userId })
+    .find({
+      participants: userId,
+      deleted_by: { $nin: [userId] },
+    })
     .project({ id: 1 })
     .toArray();
 
@@ -649,6 +911,9 @@ router.get("/messages/unread-counts", async (req, res): Promise<void> => {
   ));
 });
 
+/*
+ * Get messages for a conversation.
+ */
 router.get("/messages", async (req, res) => {
   const userId = readSessionUserId(req);
 
@@ -667,7 +932,11 @@ router.get("/messages", async (req, res) => {
     userId,
   );
 
-  if (!conversation) {
+  if (
+    !conversation ||
+    (Array.isArray(conversation.deleted_by) &&
+      conversation.deleted_by.includes(userId))
+  ) {
     return res.status(403).json({ error: "Chat access denied." });
   }
 
@@ -736,7 +1005,11 @@ router.post("/messages/:id/hide", async (req, res) => {
     userId,
   );
 
-  if (!conversation) {
+  if (
+    !conversation ||
+    (Array.isArray(conversation.deleted_by) &&
+      conversation.deleted_by.includes(userId))
+  ) {
     return res.status(403).json({ error: "Chat access denied." });
   }
 
@@ -750,6 +1023,9 @@ router.post("/messages/:id/hide", async (req, res) => {
   return res.json({ success: true });
 });
 
+/*
+ * Send a message.
+ */
 router.post("/messages", async (req, res) => {
   const userId = readSessionUserId(req);
 
@@ -780,7 +1056,11 @@ router.post("/messages", async (req, res) => {
     userId,
   );
 
-  if (!conversation) {
+  if (
+    !conversation ||
+    (Array.isArray(conversation.deleted_by) &&
+      conversation.deleted_by.includes(userId))
+  ) {
     return res.status(403).json({ error: "Chat access denied." });
   }
 
@@ -812,8 +1092,10 @@ router.post("/messages", async (req, res) => {
         return res.status(400).json({ error: "Invalid attachment size." });
       }
 
-      if (isNaN(new Date(imageKitAsset.expires_at).getTime()) ||
-          new Date(imageKitAsset.expires_at).getTime() <= Date.now()) {
+      if (
+        isNaN(new Date(imageKitAsset.expires_at).getTime()) ||
+        new Date(imageKitAsset.expires_at).getTime() <= Date.now()
+      ) {
         return res.status(400).json({ error: "Attachment has expired." });
       }
 
@@ -908,9 +1190,35 @@ router.post("/messages", async (req, res) => {
     );
   }
 
+  // A new message clears the recipient's archived state.
+  const recipientIds = (conversation.participants as string[])
+    .filter(id => id !== userId);
+
+  if (recipientIds.length > 0) {
+    await db.collection("conversations").updateOne(
+      { id: conversationId },
+      {
+        $pull: {
+          archived_by: { $in: recipientIds },
+        } as any,
+        $addToSet: {
+          unread_by: { $each: recipientIds },
+        },
+        $set: {
+          last_message: content.trim() || "Attachment",
+          last_message_at: createdAt.toISOString(),
+          updated_at: createdAt.toISOString(),
+        },
+      },
+    );
+  }
+
   return res.status(201).json(message);
 });
 
+/*
+ * Update a message, read receipts, or delete its content.
+ */
 router.patch("/messages/:id", async (req, res) => {
   const userId = readSessionUserId(req);
 

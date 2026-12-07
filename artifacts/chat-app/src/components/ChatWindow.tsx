@@ -361,8 +361,6 @@ export function ChatWindow({
         throw new Error("Failed to clear chat.");
       }
 
-      // Hide currently loaded messages immediately.
-      // The server has already persisted the operation.
       setHiddenMessageIds(previous => {
         const next = new Set(previous);
 
@@ -435,17 +433,20 @@ export function ChatWindow({
     .filter(group => group.messages.length > 0);
 
   return (
-    <div className="flex-1 min-w-0 flex flex-col h-full max-h-full min-h-0 overflow-hidden bg-[#efeae2] dark:bg-gray-950 relative">
+    <div className="relative flex h-full max-h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#efeae2] dark:bg-gray-950">
+      {/* Chat header */}
       <div
-        className="chat-mobile-header z-40 h-16 flex-none px-3 bg-[#f0f2f5] dark:bg-gray-900 flex items-center gap-2 border-b border-gray-200 dark:border-gray-800 shadow-sm"
+        className="chat-mobile-header relative z-50 flex h-16 flex-none items-center gap-2 border-b border-gray-200 bg-[#f0f2f5] px-3 shadow-sm dark:border-gray-800 dark:bg-gray-900"
         style={{ top: "var(--chat-viewport-top, 0px)" }}
       >
         {onBack && (
           <button
+            type="button"
             onClick={onBack}
-            className="md:hidden p-1.5 -ml-1 rounded-full hover:bg-gray-200 dark:hover:bg-gray-800 transition-colors text-gray-600 dark:text-gray-300 flex-shrink-0"
+            aria-label="Back to chats"
+            className="flex-shrink-0 rounded-full p-1.5 text-gray-600 transition-colors hover:bg-gray-200 dark:text-gray-300 dark:hover:bg-gray-800 md:hidden"
           >
-            <ArrowLeft className="w-5 h-5" />
+            <ArrowLeft className="h-5 w-5" />
           </button>
         )}
 
@@ -462,13 +463,13 @@ export function ChatWindow({
           }
         />
 
-        <div className="flex-1 min-w-0">
-          <h2 className="font-semibold text-sm text-gray-900 dark:text-white truncate">
+        <div className="min-w-0 flex-1">
+          <h2 className="truncate text-sm font-semibold text-gray-900 dark:text-white">
             {chatName}
           </h2>
 
           <p
-            className={`text-xs ${
+            className={`truncate text-xs ${
               isOnline(otherUser?.last_seen) && !conv?.is_group
                 ? "text-[#128C7E]"
                 : "text-gray-500 dark:text-gray-400"
@@ -478,14 +479,14 @@ export function ChatWindow({
           </p>
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex flex-shrink-0 items-center gap-1">
           <button
             type="button"
             onClick={openChatSearch}
             aria-label="Search this chat"
-            className="p-2 rounded-full hover:bg-gray-200 dark:hover:bg-gray-800 transition-colors text-gray-500 dark:text-gray-400"
+            className="rounded-full p-2 text-gray-500 transition-colors hover:bg-gray-200 dark:text-gray-400 dark:hover:bg-gray-800"
           >
-            <Search className="w-5 h-5" />
+            <Search className="h-5 w-5" />
           </button>
 
           <div className="relative">
@@ -494,17 +495,17 @@ export function ChatWindow({
               onClick={() => setShowMenu(value => !value)}
               aria-label="Chat options"
               aria-expanded={showMenu}
-              className="p-2 rounded-full hover:bg-gray-200 dark:hover:bg-gray-800 transition-colors text-gray-500 dark:text-gray-400"
+              className="rounded-full p-2 text-gray-500 transition-colors hover:bg-gray-200 dark:text-gray-400 dark:hover:bg-gray-800"
             >
-              <MoreVertical className="w-5 h-5" />
+              <MoreVertical className="h-5 w-5" />
             </button>
 
             {showMenu && (
-              <div className="absolute right-0 top-11 z-50 w-48 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 py-1 shadow-xl">
+              <div className="absolute right-0 top-11 z-[70] w-48 overflow-hidden rounded-xl border border-gray-200 bg-white py-1 shadow-2xl dark:border-gray-700 dark:bg-gray-800">
                 <button
                   type="button"
                   onClick={openChatSearch}
-                  className="w-full px-4 py-2.5 text-left text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700"
+                  className="w-full px-4 py-2.5 text-left text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700"
                 >
                   Search in chat
                 </button>
@@ -515,7 +516,7 @@ export function ChatWindow({
                     setShowMenu(false);
                     scrollToBottom();
                   }}
-                  className="w-full px-4 py-2.5 text-left text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700"
+                  className="w-full px-4 py-2.5 text-left text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700"
                 >
                   Scroll to latest
                 </button>
@@ -526,7 +527,7 @@ export function ChatWindow({
                   type="button"
                   onClick={() => void handleClearChat()}
                   disabled={clearingChat}
-                  className="w-full px-4 py-2.5 text-left text-sm text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 disabled:opacity-50"
+                  className="w-full px-4 py-2.5 text-left text-sm text-red-600 hover:bg-red-50 disabled:opacity-50 dark:text-red-400 dark:hover:bg-red-950/30"
                 >
                   {clearingChat ? "Clearing chat..." : "Clear chat"}
                 </button>
@@ -536,20 +537,21 @@ export function ChatWindow({
         </div>
       </div>
 
+      {/* Chat search */}
       {showChatSearch && (
-        <div className="absolute inset-x-0 top-16 z-40 h-12 flex-none px-3 bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800 flex items-center gap-2 md:relative md:inset-auto md:h-12">
-          <Search className="w-4 h-4 text-gray-400 flex-shrink-0" />
+        <div className="relative z-40 flex h-12 flex-none items-center gap-2 border-b border-gray-200 bg-white px-3 dark:border-gray-800 dark:bg-gray-900">
+          <Search className="h-4 w-4 flex-shrink-0 text-gray-400" />
 
           <input
             ref={chatSearchRef}
             value={chatSearch}
             onChange={event => setChatSearch(event.target.value)}
             placeholder="Search messages"
-            className="min-w-0 flex-1 bg-transparent text-sm text-gray-900 dark:text-white focus:outline-none"
+            className="min-w-0 flex-1 bg-transparent text-sm text-gray-900 focus:outline-none dark:text-white"
           />
 
           {chatSearch && (
-            <span className="text-xs text-gray-400">
+            <span className="flex-shrink-0 text-xs text-gray-400">
               {visibleGroupedMessages.reduce(
                 (count, group) => count + group.messages.length,
                 0,
@@ -565,34 +567,34 @@ export function ChatWindow({
               setChatSearch("");
             }}
             aria-label="Close chat search"
-            className="p-1 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
+            className="flex-shrink-0 p-1 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
           >
-            <X className="w-4 h-4" />
+            <X className="h-4 w-4" />
           </button>
         </div>
       )}
 
+      {/* Messages area - original faint ChatWeaver wallpaper retained */}
       <div
         ref={containerRef}
         onScroll={handleScroll}
-        className={`flex-1 basis-0 min-h-0 overflow-y-auto overscroll-contain px-4 pb-4 space-y-1 ${
-          showChatSearch ? "pt-[112px]" : "pt-[68px]"
-        } md:py-4`}
+        className="relative isolate flex min-h-0 min-w-0 flex-1 basis-0 flex-col overflow-x-hidden overflow-y-auto overscroll-contain px-3 pb-4 pt-4 sm:px-4"
         style={{
+          backgroundColor: "#efeae2",
           backgroundImage:
             'url("data:image/svg+xml,%3Csvg width=\'60\' height=\'60\' viewBox=\'0 0 60 60\' xmlns=\'http://www.w3.org/2000/svg\'%3E%3Cg fill=\'none\' fill-rule=\'evenodd\'%3E%3Cg fill=\'%23000000\' fill-opacity=\'0.03\'%3E%3Cpath d=\'M36 34v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zm0-30V0h-2v4h4v4h2V6h4V4h-4zM6 34v-4H4v4H0v2h4v4h2v-4h4v-2H6zM6 4V0H4v4H0v2h4v4h2V6h4V4H6z\'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E")',
         }}
       >
         {loading && messages.length === 0 ? (
-          <div className="flex items-center justify-center h-full">
-            <div className="w-8 h-8 border-2 border-[#128C7E] border-t-transparent rounded-full animate-spin" />
+          <div className="flex h-full min-h-40 items-center justify-center">
+            <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#128C7E] border-t-transparent" />
           </div>
         ) : (
           <>
             {visibleGroupedMessages.map(({ date, messages: dayMessages }) => (
-              <div key={date}>
-                <div className="flex justify-center my-4">
-                  <span className="text-xs bg-white/80 dark:bg-gray-800/80 text-gray-500 dark:text-gray-400 px-3 py-1 rounded-full shadow-sm">
+              <div key={date} className="relative min-w-0">
+                <div className="relative z-0 my-4 flex justify-center">
+                  <span className="rounded-full bg-white/80 px-3 py-1 text-xs text-gray-500 shadow-sm dark:bg-gray-800/80 dark:text-gray-400">
                     {date}
                   </span>
                 </div>
@@ -635,31 +637,31 @@ export function ChatWindow({
             ))}
 
             {typingUsers.length > 0 && (
-              <div className="flex items-center gap-2 mt-2">
+              <div className="relative z-0 mt-2 flex min-w-0 items-center gap-2">
                 <Avatar
                   src={typingUsers[0].profile_picture}
                   name={typingUsers[0].name}
                   size="sm"
                 />
 
-                <div className="bg-white dark:bg-gray-800 rounded-2xl rounded-bl-none px-4 py-3 shadow-sm">
-                  <div className="flex gap-1 items-center">
+                <div className="rounded-2xl rounded-bl-none bg-white px-4 py-3 shadow-sm dark:bg-gray-800">
+                  <div className="flex items-center gap-1">
                     <span
-                      className="w-2 h-2 bg-gray-400 rounded-full animate-bounce"
+                      className="h-2 w-2 animate-bounce rounded-full bg-gray-400"
                       style={{ animationDelay: "0ms" }}
                     />
                     <span
-                      className="w-2 h-2 bg-gray-400 rounded-full animate-bounce"
+                      className="h-2 w-2 animate-bounce rounded-full bg-gray-400"
                       style={{ animationDelay: "150ms" }}
                     />
                     <span
-                      className="w-2 h-2 bg-gray-400 rounded-full animate-bounce"
+                      className="h-2 w-2 animate-bounce rounded-full bg-gray-400"
                       style={{ animationDelay: "300ms" }}
                     />
                   </div>
                 </div>
 
-                <span className="text-xs text-gray-500">
+                <span className="min-w-0 truncate text-xs text-gray-500">
                   {typingUsers[0].name} is typing...
                 </span>
               </div>
@@ -677,47 +679,55 @@ export function ChatWindow({
         )}
       </div>
 
+      {/* Scroll to latest */}
       {showScrollBtn && (
         <button
+          type="button"
           onClick={scrollToBottom}
-          className="absolute bottom-24 right-6 w-10 h-10 bg-white dark:bg-gray-800 shadow-lg rounded-full flex items-center justify-center text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+          aria-label="Scroll to latest message"
+          className="absolute bottom-24 right-4 z-40 flex h-10 w-10 items-center justify-center rounded-full bg-white text-gray-600 shadow-lg transition-colors hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700 sm:right-6"
         >
-          <ChevronDown className="w-5 h-5" />
+          <ChevronDown className="h-5 w-5" />
         </button>
       )}
 
+      {/* Send error */}
       {sendError && (
         <div
           role="alert"
-          className="shrink-0 px-4 py-2 bg-red-50 dark:bg-red-950/30 border-t border-red-200 dark:border-red-900 text-red-600 dark:text-red-400 text-xs font-medium"
+          className="shrink-0 border-t border-red-200 bg-red-50 px-4 py-2 text-xs font-medium text-red-600 dark:border-red-900 dark:bg-red-950/30 dark:text-red-400"
         >
           {sendError}
         </div>
       )}
 
+      {/* Reply preview */}
       {replyTo && (
-        <div className="shrink-0 relative z-10 px-4 py-2 bg-white dark:bg-gray-900 border-t border-gray-200 dark:border-gray-800 flex items-center gap-3">
-          <div className="flex-1 bg-[#f0f2f5] dark:bg-gray-800 rounded-lg px-3 py-2 border-l-4 border-[#128C7E]">
+        <div className="relative z-20 flex shrink-0 items-center gap-3 border-t border-gray-200 bg-white px-4 py-2 dark:border-gray-800 dark:bg-gray-900">
+          <div className="min-w-0 flex-1 rounded-lg border-l-4 border-[#128C7E] bg-[#f0f2f5] px-3 py-2 dark:bg-gray-800">
             <p className="text-xs font-semibold text-[#128C7E]">
               {replyTo.sender?.name}
             </p>
 
-            <p className="text-xs text-gray-600 dark:text-gray-400 truncate">
+            <p className="truncate text-xs text-gray-600 dark:text-gray-400">
               {replyTo.content ?? "Message"}
             </p>
           </div>
 
           <button
+            type="button"
             onClick={() => setReplyTo(null)}
-            className="p-1 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+            aria-label="Cancel reply"
+            className="flex-shrink-0 p-1 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
           >
-            <X className="w-4 h-4" />
+            <X className="h-4 w-4" />
           </button>
         </div>
       )}
 
-      <div className="shrink-0 relative z-10 px-4 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] bg-[#f0f2f5] dark:bg-gray-900 flex items-end gap-3">
-        <div className="flex items-center gap-1">
+      {/* Message composer */}
+      <div className="relative z-20 flex shrink-0 items-end gap-2 bg-[#f0f2f5] px-2 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] dark:bg-gray-900 sm:gap-3 sm:px-4">
+        <div className="flex flex-shrink-0 items-center gap-1">
           <input
             ref={fileInputRef}
             type="file"
@@ -738,9 +748,9 @@ export function ChatWindow({
             onClick={() => fileInputRef.current?.click()}
             aria-label="Attach a file"
             disabled={uploading}
-            className="p-2 rounded-full hover:bg-gray-200 dark:hover:bg-gray-800 transition-colors text-gray-500 dark:text-gray-400 disabled:opacity-50"
+            className="rounded-full p-2 text-gray-500 transition-colors hover:bg-gray-200 disabled:opacity-50 dark:text-gray-400 dark:hover:bg-gray-800"
           >
-            <Paperclip className="w-5 h-5" />
+            <Paperclip className="h-5 w-5" />
           </button>
 
           <button
@@ -748,13 +758,13 @@ export function ChatWindow({
             onClick={() => imageInputRef.current?.click()}
             aria-label="Attach an image"
             disabled={uploading}
-            className="p-2 rounded-full hover:bg-gray-200 dark:hover:bg-gray-800 transition-colors text-gray-500 dark:text-gray-400 disabled:opacity-50"
+            className="rounded-full p-2 text-gray-500 transition-colors hover:bg-gray-200 disabled:opacity-50 dark:text-gray-400 dark:hover:bg-gray-800"
           >
-            <Image className="w-5 h-5" />
+            <Image className="h-5 w-5" />
           </button>
         </div>
 
-        <div className="relative min-w-0 flex-1 bg-white dark:bg-gray-800 rounded-2xl flex items-end shadow-sm">
+        <div className="relative flex min-w-0 flex-1 items-end rounded-2xl bg-white shadow-sm dark:bg-gray-800">
           {selectedFile && (
             <SelectedFilePreview
               file={selectedFile}
@@ -774,22 +784,23 @@ export function ChatWindow({
             onBlur={stopTyping}
             placeholder="Type a message"
             rows={1}
-            className="flex-1 resize-none bg-transparent px-4 py-3 text-sm text-gray-900 dark:text-white focus:outline-none max-h-32 overflow-y-auto placeholder-gray-400"
+            className="max-h-32 min-w-0 flex-1 resize-none overflow-y-auto bg-transparent px-4 py-3 text-sm text-gray-900 placeholder-gray-400 focus:outline-none dark:text-white"
             style={{ minHeight: "44px" }}
           />
         </div>
 
         <button
+          type="button"
           data-testid="button-send"
           onClick={() => void handleSend()}
           disabled={(!input.trim() && !selectedFile) || uploading}
           aria-label={uploading ? "Uploading attachment" : "Send message"}
-          className="w-11 h-11 flex-shrink-0 rounded-full bg-[#128C7E] hover:bg-[#0f7066] disabled:bg-gray-300 dark:disabled:bg-gray-700 flex items-center justify-center transition-colors shadow-sm"
+          className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full bg-[#128C7E] shadow-sm transition-colors hover:bg-[#0f7066] disabled:bg-gray-300 dark:disabled:bg-gray-700"
         >
           {uploading ? (
-            <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+            <div className="h-5 w-5 animate-spin rounded-full border-2 border-white border-t-transparent" />
           ) : (
-            <Send className="w-5 h-5 text-white" />
+            <Send className="h-5 w-5 text-white" />
           )}
         </button>
       </div>
@@ -819,15 +830,15 @@ function SelectedFilePreview({
   }, [file]);
 
   return (
-    <div className="absolute bottom-full left-0 right-0 mb-2 flex items-center gap-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-xs text-gray-700 dark:text-gray-200 shadow-lg">
+    <div className="absolute bottom-full left-0 right-0 z-30 mb-2 flex min-w-0 items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs text-gray-700 shadow-lg dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200">
       {previewUrl ? (
         <img
           src={previewUrl}
           alt="Selected attachment"
-          className="w-10 h-10 rounded object-cover flex-shrink-0"
+          className="h-10 w-10 flex-shrink-0 rounded object-cover"
         />
       ) : (
-        <FileText className="w-5 h-5 text-[#128C7E] flex-shrink-0" />
+        <FileText className="h-5 w-5 flex-shrink-0 text-[#128C7E]" />
       )}
 
       <div className="min-w-0 flex-1">
@@ -843,9 +854,9 @@ function SelectedFilePreview({
         type="button"
         onClick={onRemove}
         aria-label="Remove selected file"
-        className="p-0.5 text-gray-400 hover:text-red-500"
+        className="flex-shrink-0 p-0.5 text-gray-400 hover:text-red-500"
       >
-        <X className="w-4 h-4" />
+        <X className="h-4 w-4" />
       </button>
     </div>
   );
@@ -857,7 +868,7 @@ function CheckIcon() {
       width="16"
       height="16"
       viewBox="0 0 16 16"
-      className="text-[#128C7E] flex-shrink-0"
+      className="flex-shrink-0 text-[#128C7E]"
     >
       <path
         d="M3 8l3 3 7-7"
@@ -995,8 +1006,8 @@ function MessageBubble({
 
   if (isSystem) {
     return (
-      <div className="flex justify-center my-2">
-        <span className="text-xs bg-[#d9fdd3] dark:bg-[#005c4b]/40 text-gray-600 dark:text-gray-300 px-3 py-1 rounded-full shadow-sm max-w-xs text-center">
+      <div className="relative z-0 my-2 flex justify-center">
+        <span className="max-w-xs rounded-full bg-[#d9fdd3] px-3 py-1 text-center text-xs text-gray-600 shadow-sm dark:bg-[#005c4b]/40 dark:text-gray-300">
           {msg.content}
         </span>
       </div>
@@ -1009,15 +1020,20 @@ function MessageBubble({
 
   const isRead = msg.read_by && msg.read_by.length > 1;
 
+  const active = isHovered || actionMenuOpen;
+
   return (
     <div
-      className={`flex items-end gap-2 mb-1 ${
+      className={`relative mb-1 flex items-end gap-2 ${
         isMe ? "flex-row-reverse" : "flex-row"
-      } ${isConsecutive ? "mt-0.5" : "mt-3"}`}
+      } ${isConsecutive ? "mt-0.5" : "mt-3"} ${
+        active ? "z-40" : "z-0"
+      }`}
       onMouseEnter={() => onHover(msg.id)}
       onMouseLeave={() => {
-        onHover(null);
-        setActionMenuOpen(false);
+        if (!actionMenuOpen) {
+          onHover(null);
+        }
       }}
     >
       {!isMe && (
@@ -1033,7 +1049,9 @@ function MessageBubble({
       )}
 
       <div
-        className="max-w-[65%] min-w-0 group relative"
+        className={`group relative min-w-0 max-w-[85%] sm:max-w-[75%] lg:max-w-[65%] ${
+          active ? "z-40" : "z-0"
+        }`}
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
@@ -1041,16 +1059,16 @@ function MessageBubble({
         style={{ touchAction: "pan-y" }}
       >
         {!isDeleted && isHovered && (
-          <div className="absolute -top-3 right-2 z-20">
+          <div className="absolute -top-3 right-2 z-50">
             <button
               type="button"
               onClick={() => setActionMenuOpen(value => !value)}
               aria-label="Message options"
               aria-haspopup="menu"
               aria-expanded={actionMenuOpen}
-              className="w-7 h-7 flex items-center justify-center rounded-full bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-200 shadow-md hover:bg-gray-100 dark:hover:bg-gray-600 transition-colors"
+              className="flex h-7 w-7 items-center justify-center rounded-full bg-white text-gray-600 shadow-lg ring-1 ring-black/5 transition-colors hover:bg-gray-100 dark:bg-gray-700 dark:text-gray-200 dark:ring-white/10 dark:hover:bg-gray-600"
             >
-              <ChevronDown className="w-4 h-4" />
+              <ChevronDown className="h-4 w-4" />
             </button>
           </div>
         )}
@@ -1058,15 +1076,16 @@ function MessageBubble({
         {actionMenuOpen && !isDeleted && (
           <div
             role="menu"
-            className="absolute top-6 right-0 z-30 min-w-44 overflow-hidden rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 py-1 shadow-xl"
+            onMouseEnter={() => onHover(msg.id)}
+            className="absolute right-0 top-6 z-[60] min-w-44 overflow-hidden rounded-lg border border-gray-200 bg-white py-1 shadow-2xl dark:border-gray-700 dark:bg-gray-800"
           >
             <button
               type="button"
               role="menuitem"
               onClick={handleReply}
-              className="flex w-full items-center gap-3 px-3 py-2.5 text-left text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700"
+              className="flex w-full items-center gap-3 px-3 py-2.5 text-left text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700"
             >
-              <Reply className="w-4 h-4" />
+              <Reply className="h-4 w-4" />
               Reply
             </button>
 
@@ -1074,9 +1093,9 @@ function MessageBubble({
               type="button"
               role="menuitem"
               onClick={handleDeleteForMe}
-              className="flex w-full items-center gap-3 px-3 py-2.5 text-left text-sm text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
+              className="flex w-full items-center gap-3 px-3 py-2.5 text-left text-sm text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/30"
             >
-              <Trash2 className="w-4 h-4" />
+              <Trash2 className="h-4 w-4" />
               Delete for me
             </button>
 
@@ -1085,29 +1104,29 @@ function MessageBubble({
                 type="button"
                 role="menuitem"
                 onClick={handleDeleteForEveryone}
-                className="flex w-full items-center gap-3 px-3 py-2.5 text-left text-sm text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
+                className="flex w-full items-center gap-3 px-3 py-2.5 text-left text-sm text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/30"
               >
-                <Trash2 className="w-4 h-4" />
+                <Trash2 className="h-4 w-4" />
                 Delete for everyone
               </button>
             )}
           </div>
         )}
 
-        <div className={`px-3 py-2 shadow-sm ${bubbleClass}`}>
+        <div className={`min-w-0 break-words px-3 py-2 shadow-sm ${bubbleClass}`}>
           {isGroup && !isMe && showAvatar && (
-            <p className="text-xs font-semibold text-[#128C7E] mb-1">
+            <p className="mb-1 text-xs font-semibold text-[#128C7E]">
               {msg.sender?.name}
             </p>
           )}
 
           {msg.reply_to_message && (
-            <div className="mb-2 bg-black/5 dark:bg-white/10 rounded-lg px-2 py-1.5 border-l-2 border-[#128C7E]">
+            <div className="mb-2 min-w-0 rounded-lg border-l-2 border-[#128C7E] bg-black/5 px-2 py-1.5 dark:bg-white/10">
               <p className="text-xs font-semibold text-[#128C7E]">
                 {msg.reply_to_message.sender?.name}
               </p>
 
-              <p className="text-xs text-gray-600 dark:text-gray-300 truncate">
+              <p className="truncate text-xs text-gray-600 dark:text-gray-300">
                 {msg.reply_to_message.content ?? "Message"}
               </p>
             </div>
@@ -1138,12 +1157,12 @@ function MessageBubble({
                   <audio
                     controls
                     src={msg.audio_url}
-                    className="max-w-[200px] h-8"
+                    className="h-8 max-w-[200px]"
                   />
                 )}
 
               {msg.content && (
-                <p className="text-sm text-gray-900 dark:text-white whitespace-pre-wrap break-words">
+                <p className="break-words whitespace-pre-wrap text-sm text-gray-900 dark:text-white">
                   {msg.content}
                 </p>
               )}
@@ -1151,19 +1170,19 @@ function MessageBubble({
           )}
 
           {msg.is_edited && !isDeleted && (
-            <span className="text-[10px] text-gray-400 ml-1">
+            <span className="ml-1 text-[10px] text-gray-400">
               (edited)
             </span>
           )}
 
-          <div className="flex items-center gap-0.5 mt-1 justify-end">
-            <span className="text-[10px] text-gray-500 dark:text-gray-400 mr-0.5">
+          <div className="mt-1 flex items-center justify-end gap-0.5">
+            <span className="mr-0.5 text-[10px] text-gray-500 dark:text-gray-400">
               {format(new Date(msg.created_at), "HH:mm")}
             </span>
 
             {isMe &&
               (msg._uploading || msg._optimistic ? (
-                <Clock className="w-3 h-3 text-gray-400" />
+                <Clock className="h-3 w-3 text-gray-400" />
               ) : isRead ? (
                 <DoubleTick blue />
               ) : !isGroup && !recipientOnline ? (
@@ -1249,16 +1268,16 @@ function MessageMedia({
 
   if (loading) {
     return (
-      <div className="w-48 h-28 mb-2 rounded-lg bg-black/5 dark:bg-white/10 flex items-center justify-center">
-        <div className="w-6 h-6 border-2 border-[#128C7E] border-t-transparent rounded-full animate-spin" />
+      <div className="mb-2 flex h-28 w-48 items-center justify-center rounded-lg bg-black/5 dark:bg-white/10">
+        <div className="h-6 w-6 animate-spin rounded-full border-2 border-[#128C7E] border-t-transparent" />
       </div>
     );
   }
 
   if (error || (!mediaUrl && !uploadError)) {
     return (
-      <div className="flex items-center gap-2 mb-2 text-xs text-gray-500">
-        <FileText className="w-4 h-4" />
+      <div className="mb-2 flex items-center gap-2 text-xs text-gray-500">
+        <FileText className="h-4 w-4" />
         Attachment unavailable
       </div>
     );
@@ -1267,7 +1286,7 @@ function MessageMedia({
   const url = mediaUrl;
 
   return (
-    <div className="mb-2">
+    <div className="mb-2 min-w-0">
       {url &&
         (mediaType === "image" || mimeType?.startsWith("image/")) && (
           <a
@@ -1280,7 +1299,7 @@ function MessageMedia({
               src={url}
               alt={mediaName ?? "Image attachment"}
               loading="lazy"
-              className="max-w-full max-h-80 rounded-lg object-contain"
+              className="max-h-80 max-w-full rounded-lg object-contain"
             />
           </a>
         )}
@@ -1291,7 +1310,7 @@ function MessageMedia({
             src={url}
             controls
             preload="metadata"
-            className="block max-w-full max-h-80 rounded-lg"
+            className="block max-h-80 max-w-full rounded-lg"
           >
             Your browser does not support video playback.
           </video>
@@ -1319,23 +1338,23 @@ function MessageMedia({
             download={mediaName ?? "attachment"}
             target="_blank"
             rel="noopener noreferrer"
-            className="flex items-center gap-3 min-w-0 max-w-full rounded-lg bg-black/5 dark:bg-white/10 p-3 hover:bg-black/10 dark:hover:bg-white/15 transition-colors"
+            className="flex min-w-0 max-w-full items-center gap-3 rounded-lg bg-black/5 p-3 transition-colors hover:bg-black/10 dark:bg-white/10 dark:hover:bg-white/15"
           >
-            <div className="w-9 h-9 rounded-lg bg-[#128C7E]/15 text-[#128C7E] flex items-center justify-center flex-shrink-0">
-              <FileText className="w-5 h-5" />
+            <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg bg-[#128C7E]/15 text-[#128C7E]">
+              <FileText className="h-5 w-5" />
             </div>
 
-            <span className="min-w-0 flex-1 text-xs font-medium text-gray-700 dark:text-gray-200 truncate">
+            <span className="min-w-0 flex-1 truncate text-xs font-medium text-gray-700 dark:text-gray-200">
               {mediaName ?? "Attachment"}
             </span>
 
-            <Download className="w-4 h-4 text-gray-500 flex-shrink-0" />
+            <Download className="h-4 w-4 flex-shrink-0 text-gray-500" />
           </a>
         )}
 
       {uploading && (
         <div className="mt-2 flex items-center gap-2 text-[11px] text-gray-500 dark:text-gray-300">
-          <span className="w-3 h-3 border-2 border-[#128C7E] border-t-transparent rounded-full animate-spin" />
+          <span className="h-3 w-3 animate-spin rounded-full border-2 border-[#128C7E] border-t-transparent" />
           Uploading attachment...
         </div>
       )}

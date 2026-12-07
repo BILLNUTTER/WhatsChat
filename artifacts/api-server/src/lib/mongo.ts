@@ -13,6 +13,8 @@ const uri = process.env.MONGODB_URI;
 const databaseName = process.env.MONGODB_DATABASE ?? "chatweaver";
 
 const CLEANUP_BATCH_SIZE = 100;
+const MONGODB_SERVER_SELECTION_TIMEOUT = 10000;
+const MONGODB_CONNECT_TIMEOUT = 10000;
 
 let client: MongoClient | null = null;
 let databasePromise: Promise<Db | null> | null = null;
@@ -28,8 +30,8 @@ export async function getMongoDb(): Promise<Db | null> {
   databasePromise = (async () => {
     try {
       client = new MongoClient(uri, {
-        serverSelectionTimeoutMS: 1200,
-        connectTimeoutMS: 1200,
+        serverSelectionTimeoutMS: MONGODB_SERVER_SELECTION_TIMEOUT,
+        connectTimeoutMS: MONGODB_CONNECT_TIMEOUT,
         maxPoolSize: 20,
       });
 
@@ -110,8 +112,6 @@ export async function getMongoDb(): Promise<Db | null> {
         db.collection("media.files").createIndex({
           "metadata.expires_at": 1,
         }),
-
-        // ImageKit metadata and cleanup indexes.
         db.collection("media_assets").createIndex(
           { media_id: 1 },
           { unique: true },
@@ -161,7 +161,8 @@ export async function getStorageMode(): Promise<"mongodb"> {
 }
 
 async function cleanupExpiredImageKitMedia(db: Db): Promise<number> {
-  const expiredAssets = await db.collection("media_assets")
+  const expiredAssets = await db
+    .collection("media_assets")
     .find({
       provider: "imagekit",
       expires_at: { $lte: new Date() },
@@ -195,7 +196,6 @@ async function cleanupExpiredImageKitMedia(db: Db): Promise<number> {
 
       deletedCount += 1;
     } catch (error) {
-      // Keep the metadata so a later cleanup run can retry.
       logger.warn(
         {
           err: error,
@@ -283,7 +283,6 @@ async function deleteMediaForMessage(
         provider: "imagekit",
       });
     } catch (error) {
-      // Keep the record for the next cleanup attempt.
       logger.warn(
         {
           err: error,
@@ -317,7 +316,8 @@ async function deleteMessagesAndAttachments(
   db: Db,
   filter: Document,
 ): Promise<number> {
-  const messages = await db.collection("messages")
+  const messages = await db
+    .collection("messages")
     .find(filter)
     .project({ id: 1, media_id: 1 })
     .limit(CLEANUP_BATCH_SIZE)
@@ -351,8 +351,6 @@ export async function cleanupExpiredMessages(): Promise<void> {
   const cutoffIso = cutoff.toISOString();
   const currentIso = currentTime.toISOString();
 
-  // Remove expired messages and their attachments before deleting
-  // message records. The MongoDB TTL index remains a fallback.
   const expiredMessageCount = await deleteMessagesAndAttachments(db, {
     $or: [
       { expires_at: { $lte: currentTime } },
@@ -405,8 +403,6 @@ export async function cleanupExpiredMessages(): Promise<void> {
     });
   }
 
-  // Independent cleanup also catches expired media whose message
-  // record was already removed by MongoDB's TTL index.
   const deletedImageKitCount = await cleanupExpiredImageKitMedia(db);
   const deletedGridFsCount = await cleanupExpiredGridFsMedia(db);
 
