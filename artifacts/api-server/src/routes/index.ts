@@ -7,6 +7,7 @@ import adminChatsRouter from "./admin-chats";
 import notificationsRouter from "./notifications";
 import peopleRouter from "./people";
 import mediaRouter from "./media";
+import statusesRouter from "./statuses";
 
 const router: IRouter = Router();
 
@@ -18,5 +19,6 @@ router.use(adminChatsRouter);
 router.use(notificationsRouter);
 router.use(peopleRouter);
 router.use(mediaRouter);
+router.use(statusesRouter);
 
 export default router;

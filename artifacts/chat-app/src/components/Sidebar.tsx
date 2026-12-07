@@ -1,5 +1,5 @@
 
-import { lazy, Suspense, useState, useEffect, useRef, type ReactNode } from "react";
+import { useState, useEffect, useRef, type ReactNode } from "react";
 import { useLocation } from "wouter";
 import {
   MessageCircle, Users, Settings, Search, Plus, Moon, Sun, LogOut, BellRing, Share2,
@@ -8,6 +8,7 @@ import {
 import { Avatar } from "./Avatar";
 import { WhatsChatAvatar } from "./WhatsChatAvatar";
 import { ContactSuggestions } from "@/components/ContactSuggestions";
+import StatusUpdates from "@/components/StatusUpdates";
 import { useAuth } from "@/contexts/AuthContext";
 import { useTheme } from "@/contexts/ThemeContext";
 import type { ConversationWithDetails } from "@/hooks/useConversations";
@@ -24,8 +25,6 @@ import {
 } from "@workspace/api-client-react";
 import type { MyAdminChatThread } from "@workspace/api-client-react";
 import { SYSTEM_AVATARS, isValidProfilePicture } from "@/lib/profile-avatars";
-
-const SystemNotices = lazy(() => import("@/components/SystemNotices"));
 
 type Panel = "chats" | "contacts" | "updates" | "settings";
 type ContactTab = "my" | "find" | "requests";
@@ -493,7 +492,7 @@ export function Sidebar({
           <Users className="w-5 h-5" />
         </NavBtn>
 
-        <NavBtn active={panel === "updates"} onClick={() => setPanel("updates")} title={unreadUpdates ? `App notifications (${unreadUpdates} unread)` : "App notifications"}>
+        <NavBtn active={panel === "updates"} onClick={() => setPanel("updates")} title={unreadUpdates ? `Updates (${unreadUpdates} unread)` : "Updates"}>
           <BellRing className="w-5 h-5" />
           {unreadUpdates > 0 && (
             <span className="absolute -right-1 -top-1 min-w-4 h-4 rounded-full bg-red-500 px-1 text-[9px] font-bold leading-4 text-white">
@@ -967,12 +966,8 @@ export function Sidebar({
           </>
         )}
 
-        {/* UPDATES */}
-        {panel === "updates" && (
-          <Suspense fallback={<div className="flex flex-1 items-center justify-center text-sm text-gray-500">Loading updates…</div>}>
-            <SystemNotices />
-          </Suspense>
-        )}
+        {/* UPDATES / STATUS FEED */}
+        {panel === "updates" && <StatusUpdates />}
 
         {/* SETTINGS */}
         {panel === "settings" && (

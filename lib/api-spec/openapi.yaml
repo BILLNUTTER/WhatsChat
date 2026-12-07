@@ -1,3 +1,4 @@
+
 openapi: 3.1.0
 info:
   # Do not change the title, if the title changes, the import paths will be broken
@@ -20,6 +21,8 @@ tags:
     description: Read-only system notices
   - name: conversations
     description: Conversation data
+  - name: statuses
+    description: User status updates
 paths:
   /healthz:
     get:
@@ -34,6 +37,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+
   /users/by-username/{username}:
     get:
       operationId: getPublicProfileByUsername
@@ -54,6 +58,7 @@ paths:
                 $ref: "#/components/schemas/PublicProfile"
         "404":
           description: User not found
+
   /messages/unread-counts:
     get:
       operationId: getUnreadMessageCounts
@@ -72,6 +77,7 @@ paths:
                   $ref: "#/components/schemas/UnreadMessageCount"
         "401":
           description: Invalid session
+
   /admin/auth/login:
     post:
       operationId: adminLogin
@@ -94,6 +100,7 @@ paths:
           description: Invalid credentials
         "503":
           description: Admin credentials are not configured
+
   /admin/users:
     get:
       operationId: getAdminUsers
@@ -112,6 +119,7 @@ paths:
                   $ref: "#/components/schemas/AdminUser"
         "401":
           description: Invalid administrator session
+
   /admin/notifications:
     post:
       operationId: sendAdminNotification
@@ -138,6 +146,7 @@ paths:
           description: Invalid administrator session
         "404":
           description: User not found
+
   /admin/notification-replies:
     get:
       operationId: getAdminNotificationReplies
@@ -156,6 +165,7 @@ paths:
                   $ref: "#/components/schemas/AdminNotificationReply"
         "401":
           description: Invalid administrator session
+
   /profile:
     patch:
       operationId: updateMyProfile
@@ -182,6 +192,7 @@ paths:
           description: Invalid session
         "409":
           description: Username is already taken
+
   /friend-requests:
     get:
       operationId: getIncomingFriendRequests
@@ -200,6 +211,7 @@ paths:
                   $ref: "#/components/schemas/PublicProfile"
         "401":
           description: Invalid session
+
   /contacts:
     get:
       operationId: getMyContacts
@@ -220,6 +232,7 @@ paths:
           description: Invalid session
         "503":
           description: User data is unavailable
+
   /friend-requests/{userId}:
     post:
       operationId: sendFriendRequest
@@ -269,6 +282,7 @@ paths:
           description: Invalid session
         "404":
           description: Request not found
+
   /friend-requests/{userId}/accept:
     post:
       operationId: acceptFriendRequest
@@ -293,6 +307,7 @@ paths:
           description: Invalid session
         "404":
           description: Incoming request not found
+
   /admin/chats:
     get:
       operationId: getAdminChats
@@ -336,6 +351,7 @@ paths:
           description: Invalid administrator session
         "404":
           description: User not found
+
   /admin/chats/{id}/messages:
     get:
       operationId: getAdminChatMessages
@@ -393,6 +409,7 @@ paths:
           description: Invalid administrator session
         "404":
           description: Thread not found
+
   /admin/chats/{id}/read:
     patch:
       operationId: markAdminChatRead
@@ -417,6 +434,7 @@ paths:
           description: Invalid administrator session
         "404":
           description: Thread not found
+
   /admin-chats:
     get:
       operationId: getMyAdminChats
@@ -435,6 +453,7 @@ paths:
                   $ref: "#/components/schemas/MyAdminChatThread"
         "401":
           description: Invalid session
+
   /admin-chats/{id}/messages:
     get:
       operationId: getMyAdminChatMessages
@@ -461,6 +480,7 @@ paths:
           description: Invalid session
         "404":
           description: Thread not found
+
   /admin-chats/{id}/read:
     patch:
       operationId: markMyAdminChatRead
@@ -485,6 +505,7 @@ paths:
           description: Invalid session
         "404":
           description: Thread not found
+
   /notifications:
     get:
       operationId: getMyNotifications
@@ -503,6 +524,7 @@ paths:
                   $ref: "#/components/schemas/SystemNotification"
         "401":
           description: Invalid session
+
   /notifications/{id}/read:
     patch:
       operationId: markNotificationRead
@@ -527,6 +549,7 @@ paths:
           description: Invalid session
         "404":
           description: Notice not found
+
   /notifications/{id}/replies:
     post:
       operationId: replyToNotification
@@ -561,6 +584,227 @@ paths:
           description: Replies are disabled for this notice
         "404":
           description: Notice not found
+
+  /statuses:
+    get:
+      operationId: getStatusFeed
+      tags: [statuses]
+      summary: Get active statuses from all users
+      description: Returns the signed-in user's statuses and active statuses from all other users, regardless of contact relationship. Expired statuses are excluded.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Status feed grouped by user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusFeedResponse"
+        "401":
+          description: Invalid session
+    post:
+      operationId: createStatus
+      tags: [statuses]
+      summary: Create a text, image, or audio status
+      description: Text statuses can be posted multiple times. Each user can have one active image status and one active audio status independently.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StatusCreateInput"
+      responses:
+        "201":
+          description: Status created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Status"
+        "400":
+          description: Invalid status
+        "401":
+          description: Invalid session
+        "404":
+          description: Uploaded media not found
+        "409":
+          description: An active status of this media type already exists
+
+  /statuses/uploads:
+    post:
+      operationId: createStatusUpload
+      tags: [statuses]
+      summary: Start an image or audio status upload
+      description: Initializes a chunked upload for status media. Image and audio uploads have independent active-status limits.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StatusUploadInput"
+      responses:
+        "201":
+          description: Upload initialized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusUploadSession"
+        "400":
+          description: Invalid upload
+        "401":
+          description: Invalid session
+        "413":
+          description: File is too large
+
+  /statuses/uploads/{uploadId}/chunks/{index}:
+    put:
+      operationId: uploadStatusChunk
+      tags: [statuses]
+      summary: Upload one chunk of a status media file
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: uploadId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: index
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 0
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "200":
+          description: Chunk accepted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusUploadChunkResult"
+        "400":
+          description: Invalid chunk
+        "401":
+          description: Invalid session
+        "404":
+          description: Upload not found
+
+  /statuses/uploads/{uploadId}/complete:
+    post:
+      operationId: completeStatusUpload
+      tags: [statuses]
+      summary: Complete a status media upload
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: uploadId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Upload completed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusUploadResult"
+        "400":
+          description: Upload is incomplete or invalid
+        "401":
+          description: Invalid session
+        "404":
+          description: Upload not found
+
+  /statuses/{id}/views:
+    post:
+      operationId: viewStatus
+      tags: [statuses]
+      summary: Record that the signed-in user viewed a status
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: View recorded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusViewResult"
+        "401":
+          description: Invalid session
+        "404":
+          description: Status not found
+
+  /statuses/{id}/media:
+    get:
+      operationId: getStatusMedia
+      tags: [statuses]
+      summary: Retrieve media attached to an active status
+      description: Media is available to authenticated users while the status is active.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Status media
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "401":
+          description: Invalid session
+        "404":
+          description: Status or media not found
+
+  /statuses/{id}:
+    delete:
+      operationId: deleteStatus
+      tags: [statuses]
+      summary: Delete one of the signed-in user's statuses
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Status deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusDeleteResult"
+        "401":
+          description: Invalid session
+        "404":
+          description: Status not found
+        "403":
+          description: Cannot delete another user's status
+
 components:
   securitySchemes:
     bearerAuth:
@@ -574,6 +818,7 @@ components:
           type: string
       required:
         - status
+
     PublicProfile:
       type: object
       required: [id, name, username, profile_picture, cover_photo, status, last_seen, is_verified, created_at]
@@ -587,18 +832,21 @@ components:
         last_seen: { type: string, format: date-time }
         is_verified: { type: boolean }
         created_at: { type: string, format: date-time }
+
     UnreadMessageCount:
       type: object
       required: [conversation_id, count]
       properties:
         conversation_id: { type: string }
         count: { type: integer, minimum: 0 }
+
     AdminLoginInput:
       type: object
       required: [username, password]
       properties:
         username: { type: string, minLength: 1, maxLength: 120 }
         password: { type: string, minLength: 1, maxLength: 256 }
+
     AdminSession:
       type: object
       required: [token, username, expires_at]
@@ -606,6 +854,7 @@ components:
         token: { type: string }
         username: { type: string }
         expires_at: { type: string, format: date-time }
+
     AdminUser:
       type: object
       required: [id, name, username, profile_picture, status, last_seen, created_at, is_admin]
@@ -618,6 +867,7 @@ components:
         last_seen: { type: string, format: date-time }
         created_at: { type: string, format: date-time }
         is_admin: { type: boolean }
+
     AdminNotificationInput:
       type: object
       required: [audience, type, title, content, allow_replies]
@@ -628,6 +878,7 @@ components:
         title: { type: string, minLength: 1, maxLength: 120 }
         content: { type: string, minLength: 1, maxLength: 2000 }
         allow_replies: { type: boolean }
+
     AdminNotificationReply:
       type: object
       required: [id, notification_id, notification_title, notification_type, recipient_id, recipient_name, recipient_username, content, created_at]
@@ -641,11 +892,13 @@ components:
         recipient_username: { type: string }
         content: { type: string }
         created_at: { type: string, format: date-time }
+
     AdminSendResult:
       type: object
       required: [sent]
       properties:
         sent: { type: integer, minimum: 0 }
+
     AdminChatInput:
       type: object
       required: [audience, title, content]
@@ -654,12 +907,14 @@ components:
         recipient_id: { type: string, minLength: 1 }
         title: { type: string, minLength: 1, maxLength: 120 }
         content: { type: string, minLength: 1, maxLength: 2000 }
+
     AdminChatSendResult:
       type: object
       required: [campaign_id, sent]
       properties:
         campaign_id: { type: string }
         sent: { type: integer, minimum: 0 }
+
     AdminChatThread:
       type: object
       required: [id, campaign_id, recipient_id, recipient_name, recipient_username, recipient_profile_picture, title, allow_replies, last_message, last_sender, last_message_at, unread_for_admin, user_reply_count, created_at]
@@ -678,6 +933,7 @@ components:
         unread_for_admin: { type: integer, minimum: 0 }
         user_reply_count: { type: integer, minimum: 0 }
         created_at: { type: string, format: date-time }
+
     MyAdminChatThread:
       type: object
       required: [id, title, allow_replies, last_message, last_sender, last_message_at, unread_count, created_at]
@@ -690,11 +946,13 @@ components:
         last_message_at: { type: string, format: date-time }
         unread_count: { type: integer, minimum: 0 }
         created_at: { type: string, format: date-time }
+
     AdminChatMessageInput:
       type: object
       required: [content]
       properties:
         content: { type: string, minLength: 1, maxLength: 2000 }
+
     AdminChatMessage:
       type: object
       required: [id, thread_id, sender_type, content, created_at]
@@ -704,11 +962,13 @@ components:
         sender_type: { type: string, enum: [admin, user] }
         content: { type: string }
         created_at: { type: string, format: date-time }
+
     AdminChatReadResult:
       type: object
       required: [ok]
       properties:
         ok: { type: boolean }
+
     SystemNotification:
       type: object
       required: [id, recipient_id, type, title, content, read, allow_replies, replies, created_at, updated_at]
@@ -726,11 +986,13 @@ components:
             $ref: "#/components/schemas/NotificationReply"
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+
     NotificationReplyInput:
       type: object
       required: [content]
       properties:
         content: { type: string, minLength: 1, maxLength: 2000 }
+
     NotificationReply:
       type: object
       required: [id, notification_id, content, created_at]
@@ -739,17 +1001,20 @@ components:
         notification_id: { type: string }
         content: { type: string }
         created_at: { type: string, format: date-time }
+
     FriendRequestResult:
       type: object
       required: [status]
       properties:
         status: { type: string, enum: [sent, contact, accepted, removed] }
+
     ProfileUpdateInput:
       type: object
       properties:
         username: { type: string, minLength: 3, maxLength: 32 }
         status: { type: ["string", "null"], maxLength: 140 }
         profile_picture: { type: ["string", "null"], maxLength: 2048 }
+
     ProfileUpdateResult:
       type: object
       required: [id, username, status, profile_picture]
@@ -759,3 +1024,93 @@ components:
         status: { type: ["string", "null"] }
         profile_picture: { type: ["string", "null"] }
 
+    StatusFeedResponse:
+      type: object
+      required: [my_statuses, users]
+      properties:
+        my_statuses:
+          type: array
+          items:
+            $ref: "#/components/schemas/Status"
+        users:
+          type: array
+          items:
+            $ref: "#/components/schemas/StatusUserGroup"
+
+    StatusUserGroup:
+      type: object
+      required: [user, statuses, has_unviewed]
+      properties:
+        user:
+          $ref: "#/components/schemas/PublicProfile"
+        statuses:
+          type: array
+          items:
+            $ref: "#/components/schemas/Status"
+        has_unviewed:
+          type: boolean
+
+    Status:
+      type: object
+      required: [id, user_id, type, text, media_url, created_at, expires_at, viewed]
+      properties:
+        id: { type: string }
+        user_id: { type: string }
+        type: { type: string, enum: [text, image, audio] }
+        text: { type: ["string", "null"], maxLength: 2000 }
+        media_url: { type: ["string", "null"] }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        viewed: { type: boolean }
+
+    StatusCreateInput:
+      type: object
+      required: [type]
+      properties:
+        type: { type: string, enum: [text, image, audio] }
+        text: { type: string, minLength: 1, maxLength: 2000 }
+        media_id: { type: string, minLength: 1 }
+
+    StatusUploadInput:
+      type: object
+      required: [type, file_name, mime_type, size]
+      properties:
+        type: { type: string, enum: [image, audio] }
+        file_name: { type: string, minLength: 1, maxLength: 255 }
+        mime_type: { type: string, minLength: 1, maxLength: 120 }
+        size: { type: integer, minimum: 1, maximum: 26214400 }
+
+    StatusUploadSession:
+      type: object
+      required: [upload_id, chunk_size, total_chunks]
+      properties:
+        upload_id: { type: string }
+        chunk_size: { type: integer, minimum: 1 }
+        total_chunks: { type: integer, minimum: 1 }
+
+    StatusUploadChunkResult:
+      type: object
+      required: [ok, index]
+      properties:
+        ok: { type: boolean }
+        index: { type: integer, minimum: 0 }
+
+    StatusUploadResult:
+      type: object
+      required: [media_id, type, size]
+      properties:
+        media_id: { type: string }
+        type: { type: string, enum: [image, audio] }
+        size: { type: integer, minimum: 1 }
+
+    StatusViewResult:
+      type: object
+      required: [ok]
+      properties:
+        ok: { type: boolean }
+
+    StatusDeleteResult:
+      type: object
+      required: [ok]
+      properties:
+        ok: { type: boolean }

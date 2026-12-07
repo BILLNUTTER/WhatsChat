@@ -40,6 +40,15 @@ import type {
   ProfileUpdateInput,
   ProfileUpdateResult,
   PublicProfile,
+  Status,
+  StatusCreateInput,
+  StatusDeleteResult,
+  StatusFeedResponse,
+  StatusUploadChunkResult,
+  StatusUploadInput,
+  StatusUploadResult,
+  StatusUploadSession,
+  StatusViewResult,
   SystemNotification,
   UnreadMessageCount
 } from './api.schemas';
@@ -1827,5 +1836,589 @@ export const useReplyToNotification = <TError = ErrorType<void>,
         TContext
       > => {
       return useMutation(getReplyToNotificationMutationOptions(options));
+    }
+
+export const getGetStatusFeedUrl = () => {
+
+
+
+
+  return `/api/statuses`
+}
+
+/**
+ * Returns the signed-in user's statuses and active statuses from all other users, regardless of contact relationship. Expired statuses are excluded.
+ * @summary Get active statuses from all users
+ */
+export const getStatusFeed = async ( options?: RequestInit): Promise<StatusFeedResponse> => {
+
+  return customFetch<StatusFeedResponse>(getGetStatusFeedUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetStatusFeedQueryKey = () => {
+    return [
+    `/api/statuses`
+    ] as const;
+    }
+
+
+export const getGetStatusFeedQueryOptions = <TData = Awaited<ReturnType<typeof getStatusFeed>>, TError = ErrorType<void>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getStatusFeed>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetStatusFeedQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getStatusFeed>>> = ({ signal }) => getStatusFeed({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getStatusFeed>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetStatusFeedQueryResult = NonNullable<Awaited<ReturnType<typeof getStatusFeed>>>
+export type GetStatusFeedQueryError = ErrorType<void>
+
+
+/**
+ * @summary Get active statuses from all users
+ */
+
+export function useGetStatusFeed<TData = Awaited<ReturnType<typeof getStatusFeed>>, TError = ErrorType<void>>(
+  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getStatusFeed>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetStatusFeedQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+export const getCreateStatusUrl = () => {
+
+
+
+
+  return `/api/statuses`
+}
+
+/**
+ * Text statuses can be posted multiple times. Each user can have one active image status and one active audio status independently.
+ * @summary Create a text, image, or audio status
+ */
+export const createStatus = async (statusCreateInput: StatusCreateInput, options?: RequestInit): Promise<Status> => {
+
+  return customFetch<Status>(getCreateStatusUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(
+      statusCreateInput,)
+  }
+);}
+
+
+
+
+export const getCreateStatusMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createStatus>>, TError,{data: BodyType<StatusCreateInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof createStatus>>, TError,{data: BodyType<StatusCreateInput>}, TContext> => {
+
+const mutationKey = ['createStatus'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createStatus>>, {data: BodyType<StatusCreateInput>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  createStatus(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateStatusMutationResult = NonNullable<Awaited<ReturnType<typeof createStatus>>>
+    export type CreateStatusMutationBody = BodyType<StatusCreateInput>
+    export type CreateStatusMutationError = ErrorType<void>
+
+    /**
+ * @summary Create a text, image, or audio status
+ */
+export const useCreateStatus = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createStatus>>, TError,{data: BodyType<StatusCreateInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof createStatus>>,
+        TError,
+        {data: BodyType<StatusCreateInput>},
+        TContext
+      > => {
+      return useMutation(getCreateStatusMutationOptions(options));
+    }
+
+export const getCreateStatusUploadUrl = () => {
+
+
+
+
+  return `/api/statuses/uploads`
+}
+
+/**
+ * Initializes a chunked upload for status media. Image and audio uploads have independent active-status limits.
+ * @summary Start an image or audio status upload
+ */
+export const createStatusUpload = async (statusUploadInput: StatusUploadInput, options?: RequestInit): Promise<StatusUploadSession> => {
+
+  return customFetch<StatusUploadSession>(getCreateStatusUploadUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(
+      statusUploadInput,)
+  }
+);}
+
+
+
+
+export const getCreateStatusUploadMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createStatusUpload>>, TError,{data: BodyType<StatusUploadInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof createStatusUpload>>, TError,{data: BodyType<StatusUploadInput>}, TContext> => {
+
+const mutationKey = ['createStatusUpload'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createStatusUpload>>, {data: BodyType<StatusUploadInput>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  createStatusUpload(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateStatusUploadMutationResult = NonNullable<Awaited<ReturnType<typeof createStatusUpload>>>
+    export type CreateStatusUploadMutationBody = BodyType<StatusUploadInput>
+    export type CreateStatusUploadMutationError = ErrorType<void>
+
+    /**
+ * @summary Start an image or audio status upload
+ */
+export const useCreateStatusUpload = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createStatusUpload>>, TError,{data: BodyType<StatusUploadInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof createStatusUpload>>,
+        TError,
+        {data: BodyType<StatusUploadInput>},
+        TContext
+      > => {
+      return useMutation(getCreateStatusUploadMutationOptions(options));
+    }
+
+export const getUploadStatusChunkUrl = (uploadId: string,
+    index: number,) => {
+
+
+
+
+  return `/api/statuses/uploads/${uploadId}/chunks/${index}`
+}
+
+/**
+ * @summary Upload one chunk of a status media file
+ */
+export const uploadStatusChunk = async (uploadId: string,
+    index: number,
+    uploadStatusChunkBody: Blob, options?: RequestInit): Promise<StatusUploadChunkResult> => {
+
+  return customFetch<StatusUploadChunkResult>(getUploadStatusChunkUrl(uploadId,index),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/octet-stream', ...options?.headers },
+    body: JSON.stringify(
+      uploadStatusChunkBody,)
+  }
+);}
+
+
+
+
+export const getUploadStatusChunkMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof uploadStatusChunk>>, TError,{uploadId: string;index: number;data: BodyType<Blob>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof uploadStatusChunk>>, TError,{uploadId: string;index: number;data: BodyType<Blob>}, TContext> => {
+
+const mutationKey = ['uploadStatusChunk'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof uploadStatusChunk>>, {uploadId: string;index: number;data: BodyType<Blob>}> = (props) => {
+          const {uploadId,index,data} = props ?? {};
+
+          return  uploadStatusChunk(uploadId,index,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UploadStatusChunkMutationResult = NonNullable<Awaited<ReturnType<typeof uploadStatusChunk>>>
+    export type UploadStatusChunkMutationBody = BodyType<Blob>
+    export type UploadStatusChunkMutationError = ErrorType<void>
+
+    /**
+ * @summary Upload one chunk of a status media file
+ */
+export const useUploadStatusChunk = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof uploadStatusChunk>>, TError,{uploadId: string;index: number;data: BodyType<Blob>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof uploadStatusChunk>>,
+        TError,
+        {uploadId: string;index: number;data: BodyType<Blob>},
+        TContext
+      > => {
+      return useMutation(getUploadStatusChunkMutationOptions(options));
+    }
+
+export const getCompleteStatusUploadUrl = (uploadId: string,) => {
+
+
+
+
+  return `/api/statuses/uploads/${uploadId}/complete`
+}
+
+/**
+ * @summary Complete a status media upload
+ */
+export const completeStatusUpload = async (uploadId: string, options?: RequestInit): Promise<StatusUploadResult> => {
+
+  return customFetch<StatusUploadResult>(getCompleteStatusUploadUrl(uploadId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+export const getCompleteStatusUploadMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof completeStatusUpload>>, TError,{uploadId: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof completeStatusUpload>>, TError,{uploadId: string}, TContext> => {
+
+const mutationKey = ['completeStatusUpload'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof completeStatusUpload>>, {uploadId: string}> = (props) => {
+          const {uploadId} = props ?? {};
+
+          return  completeStatusUpload(uploadId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CompleteStatusUploadMutationResult = NonNullable<Awaited<ReturnType<typeof completeStatusUpload>>>
+
+    export type CompleteStatusUploadMutationError = ErrorType<void>
+
+    /**
+ * @summary Complete a status media upload
+ */
+export const useCompleteStatusUpload = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof completeStatusUpload>>, TError,{uploadId: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof completeStatusUpload>>,
+        TError,
+        {uploadId: string},
+        TContext
+      > => {
+      return useMutation(getCompleteStatusUploadMutationOptions(options));
+    }
+
+export const getViewStatusUrl = (id: string,) => {
+
+
+
+
+  return `/api/statuses/${id}/views`
+}
+
+/**
+ * @summary Record that the signed-in user viewed a status
+ */
+export const viewStatus = async (id: string, options?: RequestInit): Promise<StatusViewResult> => {
+
+  return customFetch<StatusViewResult>(getViewStatusUrl(id),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+export const getViewStatusMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof viewStatus>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof viewStatus>>, TError,{id: string}, TContext> => {
+
+const mutationKey = ['viewStatus'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof viewStatus>>, {id: string}> = (props) => {
+          const {id} = props ?? {};
+
+          return  viewStatus(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ViewStatusMutationResult = NonNullable<Awaited<ReturnType<typeof viewStatus>>>
+
+    export type ViewStatusMutationError = ErrorType<void>
+
+    /**
+ * @summary Record that the signed-in user viewed a status
+ */
+export const useViewStatus = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof viewStatus>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof viewStatus>>,
+        TError,
+        {id: string},
+        TContext
+      > => {
+      return useMutation(getViewStatusMutationOptions(options));
+    }
+
+export const getGetStatusMediaUrl = (id: string,) => {
+
+
+
+
+  return `/api/statuses/${id}/media`
+}
+
+/**
+ * Media is available to authenticated users while the status is active.
+ * @summary Retrieve media attached to an active status
+ */
+export const getStatusMedia = async (id: string, options?: RequestInit): Promise<Blob> => {
+
+  return customFetch<Blob>(getGetStatusMediaUrl(id),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetStatusMediaQueryKey = (id: string,) => {
+    return [
+    `/api/statuses/${id}/media`
+    ] as const;
+    }
+
+
+export const getGetStatusMediaQueryOptions = <TData = Awaited<ReturnType<typeof getStatusMedia>>, TError = ErrorType<void>>(id: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getStatusMedia>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetStatusMediaQueryKey(id);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getStatusMedia>>> = ({ signal }) => getStatusMedia(id, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: !!(id), ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getStatusMedia>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetStatusMediaQueryResult = NonNullable<Awaited<ReturnType<typeof getStatusMedia>>>
+export type GetStatusMediaQueryError = ErrorType<void>
+
+
+/**
+ * @summary Retrieve media attached to an active status
+ */
+
+export function useGetStatusMedia<TData = Awaited<ReturnType<typeof getStatusMedia>>, TError = ErrorType<void>>(
+ id: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getStatusMedia>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetStatusMediaQueryOptions(id,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+export const getDeleteStatusUrl = (id: string,) => {
+
+
+
+
+  return `/api/statuses/${id}`
+}
+
+/**
+ * @summary Delete one of the signed-in user's statuses
+ */
+export const deleteStatus = async (id: string, options?: RequestInit): Promise<StatusDeleteResult> => {
+
+  return customFetch<StatusDeleteResult>(getDeleteStatusUrl(id),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+export const getDeleteStatusMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteStatus>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteStatus>>, TError,{id: string}, TContext> => {
+
+const mutationKey = ['deleteStatus'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteStatus>>, {id: string}> = (props) => {
+          const {id} = props ?? {};
+
+          return  deleteStatus(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteStatusMutationResult = NonNullable<Awaited<ReturnType<typeof deleteStatus>>>
+
+    export type DeleteStatusMutationError = ErrorType<void>
+
+    /**
+ * @summary Delete one of the signed-in user's statuses
+ */
+export const useDeleteStatus = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteStatus>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof deleteStatus>>,
+        TError,
+        {id: string},
+        TContext
+      > => {
+      return useMutation(getDeleteStatusMutationOptions(options));
     }
 

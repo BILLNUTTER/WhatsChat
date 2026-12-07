@@ -426,3 +426,159 @@ export const ReplyToNotificationBody = zod.object({
 })
 
 
+/**
+ * Returns the signed-in user's statuses and active statuses from all other users, regardless of contact relationship. Expired statuses are excluded.
+ * @summary Get active statuses from all users
+ */
+export const getStatusFeedResponseMyStatusesItemTextMax = 2000;
+
+export const getStatusFeedResponseUsersItemStatusesItemTextMax = 2000;
+
+
+
+export const GetStatusFeedResponse = zod.object({
+  "my_statuses": zod.array(zod.object({
+  "id": zod.string(),
+  "user_id": zod.string(),
+  "type": zod.enum(['text', 'image', 'audio']),
+  "text": zod.string().max(getStatusFeedResponseMyStatusesItemTextMax).nullable(),
+  "media_url": zod.string().nullable(),
+  "created_at": zod.coerce.date(),
+  "expires_at": zod.coerce.date(),
+  "viewed": zod.boolean()
+})),
+  "users": zod.array(zod.object({
+  "user": zod.object({
+  "id": zod.string(),
+  "name": zod.string(),
+  "username": zod.string(),
+  "profile_picture": zod.string().nullable(),
+  "cover_photo": zod.string().nullable(),
+  "status": zod.string().nullable(),
+  "last_seen": zod.coerce.date(),
+  "is_verified": zod.boolean(),
+  "created_at": zod.coerce.date()
+}),
+  "statuses": zod.array(zod.object({
+  "id": zod.string(),
+  "user_id": zod.string(),
+  "type": zod.enum(['text', 'image', 'audio']),
+  "text": zod.string().max(getStatusFeedResponseUsersItemStatusesItemTextMax).nullable(),
+  "media_url": zod.string().nullable(),
+  "created_at": zod.coerce.date(),
+  "expires_at": zod.coerce.date(),
+  "viewed": zod.boolean()
+})),
+  "has_unviewed": zod.boolean()
+}))
+})
+
+
+/**
+ * Text statuses can be posted multiple times. Each user can have one active image status and one active audio status independently.
+ * @summary Create a text, image, or audio status
+ */
+export const createStatusBodyTextMax = 2000;
+
+
+
+
+export const CreateStatusBody = zod.object({
+  "type": zod.enum(['text', 'image', 'audio']),
+  "text": zod.string().min(1).max(createStatusBodyTextMax).optional(),
+  "media_id": zod.string().min(1).optional()
+})
+
+
+/**
+ * Initializes a chunked upload for status media. Image and audio uploads have independent active-status limits.
+ * @summary Start an image or audio status upload
+ */
+export const createStatusUploadBodyFileNameMax = 255;
+
+export const createStatusUploadBodyMimeTypeMax = 120;
+
+export const createStatusUploadBodySizeMax = 26214400;
+
+
+
+export const CreateStatusUploadBody = zod.object({
+  "type": zod.enum(['image', 'audio']),
+  "file_name": zod.string().min(1).max(createStatusUploadBodyFileNameMax),
+  "mime_type": zod.string().min(1).max(createStatusUploadBodyMimeTypeMax),
+  "size": zod.number().min(1).max(createStatusUploadBodySizeMax)
+})
+
+
+/**
+ * @summary Upload one chunk of a status media file
+ */
+export const uploadStatusChunkPathIndexMin = 0;
+
+
+
+export const UploadStatusChunkParams = zod.object({
+  "uploadId": zod.coerce.string(),
+  "index": zod.coerce.number().min(uploadStatusChunkPathIndexMin)
+})
+
+export const uploadStatusChunkResponseIndexMin = 0;
+
+
+
+export const UploadStatusChunkResponse = zod.object({
+  "ok": zod.boolean(),
+  "index": zod.number().min(uploadStatusChunkResponseIndexMin)
+})
+
+
+/**
+ * @summary Complete a status media upload
+ */
+export const CompleteStatusUploadParams = zod.object({
+  "uploadId": zod.coerce.string()
+})
+
+
+
+
+export const CompleteStatusUploadResponse = zod.object({
+  "media_id": zod.string(),
+  "type": zod.enum(['image', 'audio']),
+  "size": zod.number().min(1)
+})
+
+
+/**
+ * @summary Record that the signed-in user viewed a status
+ */
+export const ViewStatusParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const ViewStatusResponse = zod.object({
+  "ok": zod.boolean()
+})
+
+
+/**
+ * Media is available to authenticated users while the status is active.
+ * @summary Retrieve media attached to an active status
+ */
+export const GetStatusMediaParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+
+/**
+ * @summary Delete one of the signed-in user's statuses
+ */
+export const DeleteStatusParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const DeleteStatusResponse = zod.object({
+  "ok": zod.boolean()
+})
+
+

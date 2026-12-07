@@ -304,3 +304,123 @@ export interface ProfileUpdateResult {
   profile_picture: string | null;
 }
 
+export type StatusType = typeof StatusType[keyof typeof StatusType];
+
+
+export const StatusType = {
+  text: 'text',
+  image: 'image',
+  audio: 'audio',
+} as const;
+
+export interface Status {
+  id: string;
+  user_id: string;
+  type: StatusType;
+  /**
+     * @maxLength 2000
+     * @nullable
+     */
+  text: string | null;
+  /** @nullable */
+  media_url: string | null;
+  created_at: string;
+  expires_at: string;
+  viewed: boolean;
+}
+
+export interface StatusUserGroup {
+  user: PublicProfile;
+  statuses: Status[];
+  has_unviewed: boolean;
+}
+
+export interface StatusFeedResponse {
+  my_statuses: Status[];
+  users: StatusUserGroup[];
+}
+
+export type StatusCreateInputType = typeof StatusCreateInputType[keyof typeof StatusCreateInputType];
+
+
+export const StatusCreateInputType = {
+  text: 'text',
+  image: 'image',
+  audio: 'audio',
+} as const;
+
+export interface StatusCreateInput {
+  type: StatusCreateInputType;
+  /**
+     * @minLength 1
+     * @maxLength 2000
+     */
+  text?: string;
+  /** @minLength 1 */
+  media_id?: string;
+}
+
+export type StatusUploadInputType = typeof StatusUploadInputType[keyof typeof StatusUploadInputType];
+
+
+export const StatusUploadInputType = {
+  image: 'image',
+  audio: 'audio',
+} as const;
+
+export interface StatusUploadInput {
+  type: StatusUploadInputType;
+  /**
+     * @minLength 1
+     * @maxLength 255
+     */
+  file_name: string;
+  /**
+     * @minLength 1
+     * @maxLength 120
+     */
+  mime_type: string;
+  /**
+     * @minimum 1
+     * @maximum 26214400
+     */
+  size: number;
+}
+
+export interface StatusUploadSession {
+  upload_id: string;
+  /** @minimum 1 */
+  chunk_size: number;
+  /** @minimum 1 */
+  total_chunks: number;
+}
+
+export interface StatusUploadChunkResult {
+  ok: boolean;
+  /** @minimum 0 */
+  index: number;
+}
+
+export type StatusUploadResultType = typeof StatusUploadResultType[keyof typeof StatusUploadResultType];
+
+
+export const StatusUploadResultType = {
+  image: 'image',
+  audio: 'audio',
+} as const;
+
+export interface StatusUploadResult {
+  media_id: string;
+  type: StatusUploadResultType;
+  /** @minimum 1 */
+  size: number;
+}
+
+export interface StatusViewResult {
+  ok: boolean;
+}
+
+export interface StatusDeleteResult {
+  ok: boolean;
+}
+
