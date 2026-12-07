@@ -1,4 +1,3 @@
-
 import { Router, type IRouter } from "express";
 import { randomUUID } from "node:crypto";
 import { GridFSBucket, ObjectId, type Document } from "mongodb";
@@ -14,12 +13,15 @@ import {
   publicUser,
 } from "../lib/mongo";
 import { readSessionUserId } from "../lib/session";
+import { deleteImageFromImageKit } from "../lib/imagekit";
 
 const router: IRouter = Router();
 
 const MESSAGE_LIFETIME_MS = 72 * 60 * 60 * 1000;
 const MEDIA_READ_LIFETIME_MS = 12 * 60 * 60 * 1000;
 const MAX_MEDIA_SIZE = 25 * 1024 * 1024;
+
+type Database = NonNullable<Awaited<ReturnType<typeof getMongoDb>>>;
 
 const now = () => new Date();
 const iso = (value: unknown) => asDate(value).toISOString();
@@ -58,12 +60,12 @@ function userShape(input: Record<string, unknown>, id: string) {
   };
 }
 
-function getMediaBucket(db: NonNullable<Awaited<ReturnType<typeof getMongoDb>>>) {
+function getMediaBucket(db: Database) {
   return new GridFSBucket(db, { bucketName: "media" });
 }
 
 async function deleteGridFsMedia(
-  db: NonNullable<Awaited<ReturnType<typeof getMongoDb>>>,
+  db: Database,
   mediaId: unknown,
 ): Promise<void> {
   const id = String(mediaId ?? "");
@@ -79,8 +81,56 @@ async function deleteGridFsMedia(
   }
 }
 
+async function deleteImageKitMedia(
+  db: Database,
+  mediaId: unknown,
+): Promise<void> {
+  const id = String(mediaId ?? "");
+
+  if (!id) return;
+
+  const asset = await db.collection("media_assets").findOne({
+    media_id: id,
+    provider: "imagekit",
+  });
+
+  if (!asset) return;
+
+  try {
+    await deleteImageFromImageKit(String(asset.file_id));
+
+    await db.collection("media_assets").deleteOne({
+      media_id: id,
+      file_id: asset.file_id,
+    });
+  } catch (error) {
+    console.error("Could not remove ImageKit attachment:", error);
+  }
+}
+
+async function deleteMedia(
+  db: Database,
+  mediaId: unknown,
+): Promise<void> {
+  const id = String(mediaId ?? "");
+
+  if (!id) return;
+
+  const asset = await db.collection("media_assets").findOne({
+    media_id: id,
+    provider: "imagekit",
+  });
+
+  if (asset) {
+    await deleteImageKitMedia(db, id);
+    return;
+  }
+
+  await deleteGridFsMedia(db, id);
+}
+
 async function deleteMessagesAndMedia(
-  db: NonNullable<Awaited<ReturnType<typeof getMongoDb>>>,
+  db: Database,
   filter: Document,
 ): Promise<void> {
   const messages = await db.collection("messages")
@@ -90,15 +140,59 @@ async function deleteMessagesAndMedia(
 
   for (const message of messages) {
     if (message.media_id) {
-      await deleteGridFsMedia(db, message.media_id);
+      await deleteMedia(db, message.media_id);
     }
   }
 
   if (messages.length > 0) {
+    const messageIds = messages.map(message => String(message.id));
+
     await db.collection("messages").deleteMany({
-      id: { $in: messages.map(message => message.id) },
+      id: { $in: messageIds },
+    });
+
+    await db.collection("user_deleted_messages").deleteMany({
+      message_id: { $in: messageIds },
     });
   }
+}
+
+async function getAuthorizedConversation(
+  db: Database,
+  conversationId: string,
+  userId: string,
+) {
+  return db.collection("conversations").findOne({
+    id: conversationId,
+    participants: userId,
+  });
+}
+
+/*
+ * Save a per-user hidden-message record.
+ * This does not delete the actual message.
+ */
+async function hideMessageForUser(
+  db: Database,
+  userId: string,
+  messageId: string,
+  conversationId: string,
+) {
+  await db.collection("user_deleted_messages").updateOne(
+    {
+      user_id: userId,
+      message_id: messageId,
+    },
+    {
+      $setOnInsert: {
+        user_id: userId,
+        message_id: messageId,
+        conversation_id: conversationId,
+        deleted_at: now(),
+      },
+    },
+    { upsert: true },
+  );
 }
 
 router.get("/storage-health", async (_req, res) => {
@@ -324,6 +418,10 @@ router.delete("/users/:id", async (req, res) => {
     ],
   });
 
+  await db.collection("user_deleted_messages").deleteMany({
+    user_id: req.params.id,
+  });
+
   await db.collection("users").deleteOne({ id: req.params.id });
 
   return res.status(204).send();
@@ -405,6 +503,68 @@ router.patch("/conversations/:id", async (req, res) => {
   );
 });
 
+/*
+ * Clear chat for the signed-in user only.
+ * Existing messages are hidden; future messages remain visible.
+ */
+router.post("/conversations/:id/clear", async (req, res) => {
+  const userId = readSessionUserId(req);
+
+  if (!userId) {
+    return res.status(401).json({ error: "Sign-in required." });
+  }
+
+  const db = await getMongoDb();
+  if (!db) return res.status(503).json({ error: "MongoDB unavailable" });
+
+  const conversationId = String(req.params.id);
+
+  const conversation = await getAuthorizedConversation(
+    db,
+    conversationId,
+    userId,
+  );
+
+  if (!conversation) {
+    return res.status(403).json({ error: "Chat access denied." });
+  }
+
+  const existingMessages = await db.collection("messages")
+    .find({ conversation_id: conversationId })
+    .project({ id: 1 })
+    .toArray();
+
+  let hiddenCount = 0;
+
+  for (const message of existingMessages) {
+    const messageId = String(message.id);
+    if (!messageId) continue;
+
+    const result = await db.collection("user_deleted_messages").updateOne(
+      {
+        user_id: userId,
+        message_id: messageId,
+      },
+      {
+        $setOnInsert: {
+          user_id: userId,
+          message_id: messageId,
+          conversation_id: conversationId,
+          deleted_at: now(),
+        },
+      },
+      { upsert: true },
+    );
+
+    if (result.upsertedCount > 0) hiddenCount += 1;
+  }
+
+  return res.json({
+    success: true,
+    hidden_count: hiddenCount,
+  });
+});
+
 router.get("/messages/unread-counts", async (req, res): Promise<void> => {
   const userId = readSessionUserId(req);
 
@@ -471,28 +631,93 @@ router.get("/messages", async (req, res) => {
 
   const conversationId = String(req.query.conversationId ?? "");
 
-  const conversation = await db.collection("conversations").findOne({
-    id: conversationId,
-    participants: userId,
-  });
+  const conversation = await getAuthorizedConversation(
+    db,
+    conversationId,
+    userId,
+  );
 
   if (!conversation) {
     return res.status(403).json({ error: "Chat access denied." });
   }
 
+  const hiddenRecords = await db.collection("user_deleted_messages")
+    .find({
+      user_id: userId,
+      conversation_id: conversationId,
+    })
+    .project({ message_id: 1 })
+    .toArray();
+
+  const hiddenMessageIds = hiddenRecords.map(record =>
+    String(record.message_id),
+  );
+
   const nowDate = new Date();
   const nowIso = nowDate.toISOString();
 
-  const messages = await db.collection("messages").find({
+  const filter: Document = {
     conversation_id: conversationId,
     $or: [
       { expires_at: { $gt: nowDate } },
       { expires_at: { $gt: nowIso } },
       { expires_at: { $exists: false } },
     ],
-  }).sort({ created_at: 1 }).toArray();
+  };
+
+  if (hiddenMessageIds.length > 0) {
+    filter.id = { $nin: hiddenMessageIds };
+  }
+
+  const messages = await db.collection("messages")
+    .find(filter)
+    .sort({ created_at: 1 })
+    .toArray();
 
   return res.json(messages.map(cleanDocument));
+});
+
+/*
+ * Hide one message for the signed-in user only.
+ */
+router.post("/messages/:id/hide", async (req, res) => {
+  const userId = readSessionUserId(req);
+
+  if (!userId) {
+    return res.status(401).json({ error: "Sign-in required." });
+  }
+
+  const db = await getMongoDb();
+  if (!db) return res.status(503).json({ error: "MongoDB unavailable" });
+
+  const messageId = String(req.params.id);
+
+  const message = await db.collection("messages").findOne({
+    id: messageId,
+  });
+
+  if (!message) {
+    return res.status(404).json({ error: "Message not found." });
+  }
+
+  const conversation = await getAuthorizedConversation(
+    db,
+    String(message.conversation_id),
+    userId,
+  );
+
+  if (!conversation) {
+    return res.status(403).json({ error: "Chat access denied." });
+  }
+
+  await hideMessageForUser(
+    db,
+    userId,
+    messageId,
+    String(message.conversation_id),
+  );
+
+  return res.json({ success: true });
 });
 
 router.post("/messages", async (req, res) => {
@@ -519,10 +744,11 @@ router.post("/messages", async (req, res) => {
     });
   }
 
-  const conversation = await db.collection("conversations").findOne({
-    id: conversationId,
-    participants: userId,
-  });
+  const conversation = await getAuthorizedConversation(
+    db,
+    conversationId,
+    userId,
+  );
 
   if (!conversation) {
     return res.status(403).json({ error: "Chat access denied." });
@@ -536,41 +762,69 @@ router.post("/messages", async (req, res) => {
   let mediaName: string | null = null;
   let mediaMimeType: string | null = null;
   let mediaSize: number | null = null;
+  let imageKitAsset: Document | null = null;
+  let gridFsFile: Document | null = null;
 
   if (input.media_id) {
     const candidateId = String(input.media_id);
 
-    if (!ObjectId.isValid(candidateId)) {
-      return res.status(400).json({ error: "Invalid attachment." });
-    }
-
-    const fileId = new ObjectId(candidateId);
-
-    const file = await db.collection("media.files").findOne({
-      _id: fileId,
-      "metadata.owner_id": userId,
-      "metadata.conversation_id": conversationId,
+    imageKitAsset = await db.collection("media_assets").findOne({
+      media_id: candidateId,
+      provider: "imagekit",
+      owner_id: userId,
+      conversation_id: conversationId,
     });
 
-    if (!file) {
-      return res.status(400).json({ error: "Attachment not found." });
+    if (imageKitAsset) {
+      const size = Number(imageKitAsset.size);
+
+      if (!Number.isSafeInteger(size) || size <= 0 || size > MAX_MEDIA_SIZE) {
+        return res.status(400).json({ error: "Invalid attachment size." });
+      }
+
+      if (isNaN(new Date(imageKitAsset.expires_at).getTime()) ||
+          new Date(imageKitAsset.expires_at).getTime() <= Date.now()) {
+        return res.status(400).json({ error: "Attachment has expired." });
+      }
+
+      mediaId = candidateId;
+      mediaType = "image";
+      mediaName = String(imageKitAsset.file_name ?? "attachment");
+      mediaMimeType = String(imageKitAsset.mime_type ?? "image/jpeg");
+      mediaSize = size;
+    } else {
+      if (!ObjectId.isValid(candidateId)) {
+        return res.status(400).json({ error: "Invalid attachment." });
+      }
+
+      const fileId = new ObjectId(candidateId);
+
+      gridFsFile = await db.collection("media.files").findOne({
+        _id: fileId,
+        "metadata.owner_id": userId,
+        "metadata.conversation_id": conversationId,
+      });
+
+      if (!gridFsFile) {
+        return res.status(400).json({ error: "Attachment not found." });
+      }
+
+      const size = Number(gridFsFile.length);
+
+      if (!Number.isSafeInteger(size) || size <= 0 || size > MAX_MEDIA_SIZE) {
+        return res.status(400).json({ error: "Invalid attachment size." });
+      }
+
+      const mime = String(
+        gridFsFile.metadata?.mime_type ?? "application/octet-stream",
+      );
+
+      mediaId = candidateId;
+      mediaType = String(gridFsFile.metadata?.media_type ?? "document");
+      mediaName = String(gridFsFile.filename ?? "attachment");
+      mediaMimeType = mime;
+      mediaSize = size;
     }
-
-    const size = Number(file.length);
-
-    if (!Number.isSafeInteger(size) || size <= 0 || size > MAX_MEDIA_SIZE) {
-      return res.status(400).json({ error: "Invalid attachment size." });
-    }
-
-    const mime = String(
-      file.metadata?.mime_type ?? "application/octet-stream",
-    );
-
-    mediaId = candidateId;
-    mediaType = String(file.metadata?.media_type ?? "document");
-    mediaName = String(file.filename ?? "attachment");
-    mediaMimeType = mime;
-    mediaSize = size;
   }
 
   const message = {
@@ -598,7 +852,21 @@ router.post("/messages", async (req, res) => {
 
   await db.collection("messages").insertOne(message);
 
-  if (mediaId) {
+  if (imageKitAsset) {
+    await db.collection("media_assets").updateOne(
+      {
+        media_id: mediaId,
+        owner_id: userId,
+        conversation_id: conversationId,
+      },
+      {
+        $set: {
+          message_id: message.id,
+          expires_at: expiresAt,
+        },
+      },
+    );
+  } else if (gridFsFile && mediaId && ObjectId.isValid(mediaId)) {
     await db.collection("media.files").updateOne(
       { _id: new ObjectId(mediaId) },
       {
@@ -631,10 +899,11 @@ router.patch("/messages/:id", async (req, res) => {
     return res.status(404).json({ error: "Message not found." });
   }
 
-  const conversation = await db.collection("conversations").findOne({
-    id: message.conversation_id,
-    participants: userId,
-  });
+  const conversation = await getAuthorizedConversation(
+    db,
+    String(message.conversation_id),
+    userId,
+  );
 
   if (!conversation) {
     return res.status(403).json({ error: "Chat access denied." });
@@ -645,8 +914,6 @@ router.patch("/messages/:id", async (req, res) => {
     updated_at: now().toISOString(),
   };
 
-  // Read receipts are calculated by the server. A client can only mark
-  // its own message receipt as read.
   if ("read_by" in input) {
     const requestedReaders = Array.isArray(input.read_by)
       ? input.read_by.map(String)
@@ -693,12 +960,30 @@ router.patch("/messages/:id", async (req, res) => {
       update.both_read_at = readAt.toISOString();
       update.media_expires_at = mediaExpiry.toISOString();
 
-      if (ObjectId.isValid(String(message.media_id))) {
+      const mediaId = String(message.media_id);
+
+      const asset = await db.collection("media_assets").findOne({
+        media_id: mediaId,
+        provider: "imagekit",
+      });
+
+      if (asset) {
+        await db.collection("media_assets").updateOne(
+          { media_id: mediaId },
+          {
+            $set: {
+              both_read_at: readAt,
+              expires_at: mediaExpiry,
+            },
+          },
+        );
+      } else if (ObjectId.isValid(mediaId)) {
         await db.collection("media.files").updateOne(
-          { _id: new ObjectId(String(message.media_id)) },
+          { _id: new ObjectId(mediaId) },
           {
             $set: {
               "metadata.expires_at": mediaExpiry,
+              "metadata.both_read_at": readAt,
             },
           },
         );
@@ -706,7 +991,6 @@ router.patch("/messages/:id", async (req, res) => {
     }
   }
 
-  // Editing or deleting message content is restricted to its sender.
   if ("content" in input) {
     if (message.sender_id !== userId) {
       return res.status(403).json({
@@ -725,10 +1009,9 @@ router.patch("/messages/:id", async (req, res) => {
     update.content = content;
     update.is_edited = Boolean(input.is_edited ?? message.is_edited);
 
-    // Deleting a message also immediately deletes its GridFS attachment.
     if (content === null) {
       if (message.media_id) {
-        await deleteGridFsMedia(db, message.media_id);
+        await deleteMedia(db, message.media_id);
       }
 
       update.media_id = null;
@@ -738,6 +1021,10 @@ router.patch("/messages/:id", async (req, res) => {
       update.media_size = null;
       update.media_expires_at = null;
       update.both_read_at = null;
+
+      await db.collection("user_deleted_messages").deleteMany({
+        message_id: req.params.id,
+      });
     }
   }
 

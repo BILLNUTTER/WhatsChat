@@ -19,11 +19,16 @@ import { Avatar } from "./Avatar";
 import { useAuth } from "@/contexts/AuthContext";
 import { useMessages, type MessageWithSender } from "@/hooks/useMessages";
 import type { ConversationWithDetails } from "@/hooks/useConversations";
+import { useToast } from "@/hooks/use-toast";
 import {
   blockedMessageError,
   containsPhoneNumber,
 } from "@/lib/contentPolicy";
-import { getMediaBlob, MAX_MEDIA_SIZE } from "@/lib/storage";
+import {
+  getMediaBlob,
+  getMongoToken,
+  MAX_MEDIA_SIZE,
+} from "@/lib/storage";
 import { format, isToday, isYesterday } from "date-fns";
 
 interface ChatWindowProps {
@@ -44,6 +49,7 @@ export function ChatWindow({
   onBack,
 }: ChatWindowProps) {
   const { user } = useAuth();
+  const { toast } = useToast();
 
   const {
     messages,
@@ -66,6 +72,12 @@ export function ChatWindow({
   const [chatSearch, setChatSearch] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [clearingChat, setClearingChat] = useState(false);
+
+  // Hidden messages are persisted on the server for this user.
+  const [hiddenMessageIds, setHiddenMessageIds] = useState<Set<string>>(
+    () => new Set(),
+  );
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -87,7 +99,6 @@ export function ChatWindow({
 
   const isOnline = (lastSeen?: string | null) => {
     if (!lastSeen) return false;
-
     return Date.now() - new Date(lastSeen).getTime() < 5 * 60 * 1000;
   };
 
@@ -96,10 +107,7 @@ export function ChatWindow({
 
     const date = new Date(lastSeen);
 
-    if (isToday(date)) {
-      return `last seen today at ${format(date, "HH:mm")}`;
-    }
-
+    if (isToday(date)) return `last seen today at ${format(date, "HH:mm")}`;
     if (isYesterday(date)) {
       return `last seen yesterday at ${format(date, "HH:mm")}`;
     }
@@ -117,7 +125,6 @@ export function ChatWindow({
 
   useEffect(() => {
     const messagesPane = containerRef.current;
-
     if (!messagesPane) return;
 
     messagesPane.scrollTo({
@@ -126,11 +133,20 @@ export function ChatWindow({
     });
   }, [messages]);
 
+  useEffect(() => {
+    setHiddenMessageIds(new Set());
+    setHoveredId(null);
+    setReplyTo(null);
+    setShowMenu(false);
+    setShowChatSearch(false);
+    setChatSearch("");
+    setClearingChat(false);
+  }, [conversationId]);
+
   const handleScroll = () => {
     if (!containerRef.current) return;
 
-    const { scrollTop, scrollHeight, clientHeight } =
-      containerRef.current;
+    const { scrollTop, scrollHeight, clientHeight } = containerRef.current;
 
     setShowScrollBtn(
       scrollHeight - scrollTop - clientHeight > 200,
@@ -139,7 +155,6 @@ export function ChatWindow({
 
   const scrollToBottom = () => {
     const messagesPane = containerRef.current;
-
     if (!messagesPane) return;
 
     messagesPane.scrollTo({
@@ -176,14 +191,12 @@ export function ChatWindow({
               ? "📎 Attachment"
               : "");
 
-    // The hook creates the optimistic message before uploading.
     const sendPromise = sendMessage(
       content,
       replyId,
       file ?? undefined,
     );
 
-    // Clear the composer immediately.
     setInput("");
     setSelectedFile(null);
     setReplyTo(null);
@@ -199,15 +212,10 @@ export function ChatWindow({
 
     try {
       const error = await sendPromise;
-
-      if (error) {
-        setSendError(error);
-      }
+      if (error) setSendError(error);
     } catch (error) {
       setSendError(
-        error instanceof Error
-          ? error.message
-          : "Failed to send message.",
+        error instanceof Error ? error.message : "Failed to send message.",
       );
     } finally {
       setUploading(false);
@@ -219,15 +227,10 @@ export function ChatWindow({
 
     try {
       const error = await retryMessage(messageId);
-
-      if (error) {
-        setSendError(error);
-      }
+      if (error) setSendError(error);
     } catch (error) {
       setSendError(
-        error instanceof Error
-          ? error.message
-          : "Upload failed.",
+        error instanceof Error ? error.message : "Upload failed.",
       );
     }
   };
@@ -276,15 +279,125 @@ export function ChatWindow({
     }
   };
 
-  const handleDelete = async (messageId: string) => {
-    await deleteMessage(messageId);
-    setHoveredId(null);
+  // Delete for everyone: uses the existing sender-only backend operation.
+  const handleDeleteForEveryone = async (messageId: string) => {
+    try {
+      await deleteMessage(messageId);
+      setHoveredId(null);
+    } catch {
+      setSendError("Failed to delete message.");
+    }
+  };
+
+  // Delete for me: hide the message only for the authenticated user.
+  const handleDeleteForMe = async (messageId: string) => {
+    setSendError(null);
+
+    try {
+      const token = getMongoToken();
+
+      if (!token) {
+        throw new Error("Sign in required.");
+      }
+
+      const response = await fetch(
+        `/api/messages/${encodeURIComponent(messageId)}/hide`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+          cache: "no-store",
+        },
+      );
+
+      if (!response.ok) {
+        throw new Error("Failed to delete message.");
+      }
+
+      setHiddenMessageIds(previous => {
+        const next = new Set(previous);
+        next.add(messageId);
+        return next;
+      });
+
+      if (replyTo?.id === messageId) {
+        setReplyTo(null);
+      }
+
+      setHoveredId(null);
+    } catch {
+      setSendError("Failed to delete message. Please try again.");
+    }
+  };
+
+  // Clear chat: hide existing messages for this user only.
+  const handleClearChat = async () => {
+    if (clearingChat) return;
+
+    setShowMenu(false);
+    setSendError(null);
+    setClearingChat(true);
+
+    try {
+      const token = getMongoToken();
+
+      if (!token) {
+        throw new Error("Sign in required.");
+      }
+
+      const response = await fetch(
+        `/api/conversations/${encodeURIComponent(conversationId)}/clear`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+          cache: "no-store",
+        },
+      );
+
+      if (!response.ok) {
+        throw new Error("Failed to clear chat.");
+      }
+
+      // Hide currently loaded messages immediately.
+      // The server has already persisted the operation.
+      setHiddenMessageIds(previous => {
+        const next = new Set(previous);
+
+        for (const message of messages) {
+          next.add(message.id);
+        }
+
+        return next;
+      });
+
+      setReplyTo(null);
+      setHoveredId(null);
+      setChatSearch("");
+      setShowChatSearch(false);
+
+      toast({
+        title: "Chat cleared",
+        description: "Messages have been cleared from your chat.",
+        duration: 1000,
+      });
+    } catch {
+      toast({
+        title: "Could not clear chat",
+        description: "Please try again.",
+        variant: "destructive",
+        duration: 1000,
+      });
+    } finally {
+      setClearingChat(false);
+    }
   };
 
   const getDateLabel = (date: Date) => {
     if (isToday(date)) return "Today";
     if (isYesterday(date)) return "Yesterday";
-
     return format(date, "MMMM d, yyyy");
   };
 
@@ -305,18 +418,21 @@ export function ChatWindow({
 
   const normalizedChatSearch = chatSearch.trim().toLowerCase();
 
-  const visibleGroupedMessages = normalizedChatSearch
-    ? groupedMessages
-        .map(group => ({
-          ...group,
-          messages: group.messages.filter(message =>
-            `${message.content ?? ""} ${message.sender?.name ?? ""}`
-              .toLowerCase()
-              .includes(normalizedChatSearch),
-          ),
-        }))
-        .filter(group => group.messages.length > 0)
-    : groupedMessages;
+  const visibleGroupedMessages = groupedMessages
+    .map(group => ({
+      ...group,
+      messages: group.messages.filter(message => {
+        if (hiddenMessageIds.has(message.id)) return false;
+
+        return (
+          !normalizedChatSearch ||
+          `${message.content ?? ""} ${message.sender?.name ?? ""}`
+            .toLowerCase()
+            .includes(normalizedChatSearch)
+        );
+      }),
+    }))
+    .filter(group => group.messages.length > 0);
 
   return (
     <div className="flex-1 min-w-0 flex flex-col h-full max-h-full min-h-0 overflow-hidden bg-[#efeae2] dark:bg-gray-950 relative">
@@ -403,6 +519,17 @@ export function ChatWindow({
                 >
                   Scroll to latest
                 </button>
+
+                <div className="my-1 border-t border-gray-100 dark:border-gray-700" />
+
+                <button
+                  type="button"
+                  onClick={() => void handleClearChat()}
+                  disabled={clearingChat}
+                  className="w-full px-4 py-2.5 text-left text-sm text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 disabled:opacity-50"
+                >
+                  {clearingChat ? "Clearing chat..." : "Clear chat"}
+                </button>
               </div>
             )}
           </div>
@@ -453,7 +580,7 @@ export function ChatWindow({
         } md:py-4`}
         style={{
           backgroundImage:
-            'url("data:image/svg+xml,%3Csvg width=\'60\' height=\'60\' viewBox=\'0 0 60 60\' xmlns=\'http://www.w3.org/2000/svg\'%3E%3Cg fill=\'none\' fill-rule=\'evenodd\'%3E%3Cg fill=\'%23000000\' fill-opacity=\'0.03\'%3E%3Cpath d=\'M36 34v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zm0-30V0h-2v4h-4v2h4v4h2V6h4V4h-4zM6 34v-4H4v4H0v2h4v4h2v-4h4v-2H6zM6 4V0H4v4H0v2h4v4h2V6h4V4H6z\'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E")',
+            'url("data:image/svg+xml,%3Csvg width=\'60\' height=\'60\' viewBox=\'0 0 60 60\' xmlns=\'http://www.w3.org/2000/svg\'%3E%3Cg fill=\'none\' fill-rule=\'evenodd\'%3E%3Cg fill=\'%23000000\' fill-opacity=\'0.03\'%3E%3Cpath d=\'M36 34v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zm0-30V0h-2v4h4v4h2V6h4V4h-4zM6 34v-4H4v4H0v2h4v4h2v-4h4v-2H6zM6 4V0H4v4H0v2h4v4h2V6h4V4H6z\'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E")',
         }}
       >
         {loading && messages.length === 0 ? (
@@ -498,7 +625,8 @@ export function ChatWindow({
                       isHovered={hoveredId === message.id}
                       onHover={setHoveredId}
                       onReply={setReplyTo}
-                      onDelete={handleDelete}
+                      onDeleteForEveryone={handleDeleteForEveryone}
+                      onDeleteForMe={handleDeleteForMe}
                       onRetry={handleRetry}
                     />
                   );
@@ -753,7 +881,8 @@ interface BubbleProps {
   isHovered: boolean;
   onHover: (id: string | null) => void;
   onReply: (msg: MessageWithSender) => void;
-  onDelete: (id: string) => void;
+  onDeleteForEveryone: (id: string) => void;
+  onDeleteForMe: (id: string) => void;
   onRetry: (id: string) => void;
 }
 
@@ -767,13 +896,102 @@ function MessageBubble({
   isHovered,
   onHover,
   onReply,
-  onDelete,
+  onDeleteForEveryone,
+  onDeleteForMe,
   onRetry,
 }: BubbleProps) {
+  const [actionMenuOpen, setActionMenuOpen] = useState(false);
+
+  const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const touchStart = useRef<{ x: number; y: number } | null>(null);
+  const swipeHandled = useRef(false);
+
   const isDeleted =
     msg.content === null && msg.is_edited && !msg.media_id;
 
   const isSystem = msg.is_system;
+
+  useEffect(() => {
+    return () => {
+      if (longPressTimer.current) {
+        clearTimeout(longPressTimer.current);
+      }
+    };
+  }, []);
+
+  const clearLongPress = () => {
+    if (longPressTimer.current) {
+      clearTimeout(longPressTimer.current);
+      longPressTimer.current = null;
+    }
+  };
+
+  const handleTouchStart = (event: React.TouchEvent<HTMLDivElement>) => {
+    if (isDeleted || event.touches.length !== 1) return;
+
+    const touch = event.touches[0];
+
+    touchStart.current = {
+      x: touch.clientX,
+      y: touch.clientY,
+    };
+
+    swipeHandled.current = false;
+    clearLongPress();
+
+    longPressTimer.current = setTimeout(() => {
+      setActionMenuOpen(true);
+      onHover(msg.id);
+    }, 550);
+  };
+
+  const handleTouchMove = (event: React.TouchEvent<HTMLDivElement>) => {
+    const start = touchStart.current;
+    if (!start || event.touches.length !== 1) return;
+
+    const touch = event.touches[0];
+    const deltaX = touch.clientX - start.x;
+    const deltaY = touch.clientY - start.y;
+
+    if (Math.abs(deltaX) > 10 || Math.abs(deltaY) > 10) {
+      clearLongPress();
+    }
+
+    if (
+      !swipeHandled.current &&
+      deltaX > 65 &&
+      Math.abs(deltaY) < 45 &&
+      !isDeleted
+    ) {
+      swipeHandled.current = true;
+      setActionMenuOpen(false);
+      onHover(null);
+      onReply(msg);
+    }
+  };
+
+  const handleTouchEnd = () => {
+    clearLongPress();
+    touchStart.current = null;
+  };
+
+  const handleReply = () => {
+    setActionMenuOpen(false);
+    onHover(null);
+    onReply(msg);
+  };
+
+  const handleDeleteForMe = () => {
+    setActionMenuOpen(false);
+    onHover(null);
+    onDeleteForMe(msg.id);
+  };
+
+  const handleDeleteForEveryone = () => {
+    setActionMenuOpen(false);
+    onHover(null);
+    onDeleteForEveryone(msg.id);
+  };
 
   if (isSystem) {
     return (
@@ -797,7 +1015,10 @@ function MessageBubble({
         isMe ? "flex-row-reverse" : "flex-row"
       } ${isConsecutive ? "mt-0.5" : "mt-3"}`}
       onMouseEnter={() => onHover(msg.id)}
-      onMouseLeave={() => onHover(null)}
+      onMouseLeave={() => {
+        onHover(null);
+        setActionMenuOpen(false);
+      }}
     >
       {!isMe && (
         <div className="w-8 flex-shrink-0">
@@ -811,28 +1032,63 @@ function MessageBubble({
         </div>
       )}
 
-      <div className="max-w-[65%] min-w-0 group relative">
-        {isHovered && !isDeleted && (
+      <div
+        className="max-w-[65%] min-w-0 group relative"
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+        onTouchCancel={handleTouchEnd}
+        style={{ touchAction: "pan-y" }}
+      >
+        {!isDeleted && isHovered && (
+          <div className="absolute -top-3 right-2 z-20">
+            <button
+              type="button"
+              onClick={() => setActionMenuOpen(value => !value)}
+              aria-label="Message options"
+              aria-haspopup="menu"
+              aria-expanded={actionMenuOpen}
+              className="w-7 h-7 flex items-center justify-center rounded-full bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-200 shadow-md hover:bg-gray-100 dark:hover:bg-gray-600 transition-colors"
+            >
+              <ChevronDown className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
+        {actionMenuOpen && !isDeleted && (
           <div
-            className={`absolute -top-8 ${
-              isMe ? "right-0" : "left-0"
-            } flex items-center gap-1 bg-white dark:bg-gray-800 rounded-full shadow-lg px-2 py-1 z-10`}
+            role="menu"
+            className="absolute top-6 right-0 z-30 min-w-44 overflow-hidden rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 py-1 shadow-xl"
           >
             <button
-              onClick={() => onReply(msg)}
-              aria-label="Reply"
-              className="p-1 hover:text-[#128C7E] text-gray-500 transition-colors"
+              type="button"
+              role="menuitem"
+              onClick={handleReply}
+              className="flex w-full items-center gap-3 px-3 py-2.5 text-left text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700"
             >
-              <Reply className="w-3.5 h-3.5" />
+              <Reply className="w-4 h-4" />
+              Reply
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={handleDeleteForMe}
+              className="flex w-full items-center gap-3 px-3 py-2.5 text-left text-sm text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
+            >
+              <Trash2 className="w-4 h-4" />
+              Delete for me
             </button>
 
             {isMe && (
               <button
-                onClick={() => onDelete(msg.id)}
-                aria-label="Delete message"
-                className="p-1 hover:text-red-500 text-gray-500 transition-colors"
+                type="button"
+                role="menuitem"
+                onClick={handleDeleteForEveryone}
+                className="flex w-full items-center gap-3 px-3 py-2.5 text-left text-sm text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
               >
-                <Trash2 className="w-3.5 h-3.5" />
+                <Trash2 className="w-4 h-4" />
+                Delete for everyone
               </button>
             )}
           </div>
@@ -957,7 +1213,6 @@ function MessageMedia({
       setMediaUrl(localUrl);
       setLoading(false);
       setError(false);
-
       return;
     }
 
@@ -988,10 +1243,7 @@ function MessageMedia({
 
     return () => {
       active = false;
-
-      if (objectUrl) {
-        URL.revokeObjectURL(objectUrl);
-      }
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [mediaId, localUrl]);
 

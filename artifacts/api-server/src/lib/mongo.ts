@@ -7,9 +7,12 @@ import {
   type Document,
 } from "mongodb";
 import { logger } from "./logger";
+import { deleteImageFromImageKit } from "./imagekit";
 
 const uri = process.env.MONGODB_URI;
 const databaseName = process.env.MONGODB_DATABASE ?? "chatweaver";
+
+const CLEANUP_BATCH_SIZE = 100;
 
 let client: MongoClient | null = null;
 let databasePromise: Promise<Db | null> | null = null;
@@ -107,6 +110,23 @@ export async function getMongoDb(): Promise<Db | null> {
         db.collection("media.files").createIndex({
           "metadata.expires_at": 1,
         }),
+
+        // ImageKit metadata and cleanup indexes.
+        db.collection("media_assets").createIndex(
+          { media_id: 1 },
+          { unique: true },
+        ),
+        db.collection("media_assets").createIndex({
+          provider: 1,
+          expires_at: 1,
+        }),
+        db.collection("media_assets").createIndex({
+          owner_id: 1,
+          conversation_id: 1,
+        }),
+        db.collection("media_assets").createIndex({
+          message_id: 1,
+        }),
       ]);
 
       logger.info(
@@ -140,7 +160,57 @@ export async function getStorageMode(): Promise<"mongodb"> {
   return "mongodb";
 }
 
-async function cleanupExpiredMedia(db: Db): Promise<number> {
+async function cleanupExpiredImageKitMedia(db: Db): Promise<number> {
+  const expiredAssets = await db.collection("media_assets")
+    .find({
+      provider: "imagekit",
+      expires_at: { $lte: new Date() },
+    })
+    .sort({ expires_at: 1 })
+    .limit(CLEANUP_BATCH_SIZE)
+    .toArray();
+
+  let deletedCount = 0;
+
+  for (const asset of expiredAssets) {
+    const mediaId = String(asset.media_id ?? "");
+    const fileId = String(asset.file_id ?? "");
+
+    if (!mediaId || !fileId) {
+      logger.warn(
+        { mediaId },
+        "Expired ImageKit media is missing its file information",
+      );
+      continue;
+    }
+
+    try {
+      await deleteImageFromImageKit(fileId);
+
+      await db.collection("media_assets").deleteOne({
+        media_id: mediaId,
+        file_id: fileId,
+        provider: "imagekit",
+      });
+
+      deletedCount += 1;
+    } catch (error) {
+      // Keep the metadata so a later cleanup run can retry.
+      logger.warn(
+        {
+          err: error,
+          mediaId,
+          fileId,
+        },
+        "Could not remove expired ImageKit media",
+      );
+    }
+  }
+
+  return deletedCount;
+}
+
+async function cleanupExpiredGridFsMedia(db: Db): Promise<number> {
   const expiredFiles = await db
     .collection("media.files")
     .find({
@@ -149,6 +219,7 @@ async function cleanupExpiredMedia(db: Db): Promise<number> {
       },
     })
     .project({ _id: 1 })
+    .limit(CLEANUP_BATCH_SIZE)
     .toArray();
 
   if (expiredFiles.length === 0) {
@@ -179,21 +250,113 @@ async function cleanupExpiredMedia(db: Db): Promise<number> {
   return deletedCount;
 }
 
+async function deleteMediaForMessage(
+  db: Db,
+  mediaId: unknown,
+): Promise<void> {
+  const id = String(mediaId ?? "");
+
+  if (!id) return;
+
+  const imageKitAsset = await db.collection("media_assets").findOne({
+    media_id: id,
+    provider: "imagekit",
+  });
+
+  if (imageKitAsset) {
+    const fileId = String(imageKitAsset.file_id ?? "");
+
+    if (!fileId) {
+      logger.warn(
+        { mediaId: id },
+        "ImageKit attachment is missing its file ID",
+      );
+      return;
+    }
+
+    try {
+      await deleteImageFromImageKit(fileId);
+
+      await db.collection("media_assets").deleteOne({
+        media_id: id,
+        file_id: fileId,
+        provider: "imagekit",
+      });
+    } catch (error) {
+      // Keep the record for the next cleanup attempt.
+      logger.warn(
+        {
+          err: error,
+          mediaId: id,
+          fileId,
+        },
+        "Could not remove ImageKit attachment",
+      );
+    }
+
+    return;
+  }
+
+  if (!ObjectId.isValid(id)) return;
+
+  const bucket = new GridFSBucket(db, {
+    bucketName: "media",
+  });
+
+  try {
+    await bucket.delete(new ObjectId(id));
+  } catch (error) {
+    logger.warn(
+      { err: error, mediaId: id },
+      "Could not remove GridFS attachment",
+    );
+  }
+}
+
+async function deleteMessagesAndAttachments(
+  db: Db,
+  filter: Document,
+): Promise<number> {
+  const messages = await db.collection("messages")
+    .find(filter)
+    .project({ id: 1, media_id: 1 })
+    .limit(CLEANUP_BATCH_SIZE)
+    .toArray();
+
+  for (const message of messages) {
+    if (message.media_id) {
+      await deleteMediaForMessage(db, message.media_id);
+    }
+  }
+
+  if (messages.length === 0) return 0;
+
+  const result = await db.collection("messages").deleteMany({
+    id: { $in: messages.map(message => message.id) },
+  });
+
+  return result.deletedCount;
+}
+
 export async function cleanupExpiredMessages(): Promise<void> {
   const db = await getMongoDb();
 
   if (!db) return;
 
+  const currentTime = new Date();
   const cutoff = new Date(
-    Date.now() - 72 * 60 * 60 * 1000,
+    currentTime.getTime() - 72 * 60 * 60 * 1000,
   );
 
   const cutoffIso = cutoff.toISOString();
+  const currentIso = currentTime.toISOString();
 
-  const messageResult = await db.collection("messages").deleteMany({
+  // Remove expired messages and their attachments before deleting
+  // message records. The MongoDB TTL index remains a fallback.
+  const expiredMessageCount = await deleteMessagesAndAttachments(db, {
     $or: [
-      { expires_at: { $lte: cutoff } },
-      { expires_at: { $lte: cutoffIso } },
+      { expires_at: { $lte: currentTime } },
+      { expires_at: { $lte: currentIso } },
       {
         created_at: { $lte: cutoff },
         is_personal_chat: true,
@@ -229,30 +392,40 @@ export async function cleanupExpiredMessages(): Promise<void> {
     conversation => conversation.id,
   );
 
-  const conversationResult = conversationIds.length
-    ? await db.collection("conversations").deleteMany({
-        id: { $in: conversationIds },
-      })
-    : { deletedCount: 0 };
+  let deletedConversationMessages = 0;
 
   if (conversationIds.length > 0) {
-    await db.collection("messages").deleteMany({
-      conversation_id: { $in: conversationIds },
+    deletedConversationMessages = await deleteMessagesAndAttachments(
+      db,
+      { conversation_id: { $in: conversationIds } },
+    );
+
+    await db.collection("conversations").deleteMany({
+      id: { $in: conversationIds },
     });
   }
 
-  const deletedMediaCount = await cleanupExpiredMedia(db);
+  // Independent cleanup also catches expired media whose message
+  // record was already removed by MongoDB's TTL index.
+  const deletedImageKitCount = await cleanupExpiredImageKitMedia(db);
+  const deletedGridFsCount = await cleanupExpiredGridFsMedia(db);
 
-  const deletedCount =
-    messageResult.deletedCount +
-    conversationResult.deletedCount;
+  const deletedMediaCount =
+    deletedImageKitCount + deletedGridFsCount;
 
-  if (deletedCount > 0 || deletedMediaCount > 0) {
+  if (
+    expiredMessageCount > 0 ||
+    deletedConversationMessages > 0 ||
+    conversationIds.length > 0 ||
+    deletedMediaCount > 0
+  ) {
     logger.info(
       {
-        deletedMessages: messageResult.deletedCount,
-        deletedConversations: conversationResult.deletedCount,
-        deletedMedia: deletedMediaCount,
+        deletedMessages:
+          expiredMessageCount + deletedConversationMessages,
+        deletedConversations: conversationIds.length,
+        deletedImageKitMedia: deletedImageKitCount,
+        deletedGridFsMedia: deletedGridFsCount,
       },
       "Removed expired chat data",
     );

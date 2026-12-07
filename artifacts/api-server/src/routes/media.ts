@@ -6,6 +6,12 @@ import { pipeline } from "node:stream/promises";
 import { GridFSBucket, ObjectId } from "mongodb";
 import { getMongoDb } from "../lib/mongo";
 import { readSessionUserId } from "../lib/session";
+import {
+  buildImageKitImageUrl,
+  deleteImageFromImageKit,
+  isImageKitConfigured,
+  uploadImageToImageKit,
+} from "../lib/imagekit";
 
 const router: IRouter = Router();
 
@@ -110,14 +116,40 @@ async function cleanExpiredUploads(db: Database): Promise<void> {
 }
 
 async function cleanExpiredMedia(db: Database): Promise<void> {
+  const now = new Date();
+
+  // Clean expired ImageKit assets.
+  const expiredAssets = await db
+    .collection("media_assets")
+    .find({
+      expires_at: { $lte: now },
+    })
+    .limit(100)
+    .toArray();
+
+  for (const asset of expiredAssets) {
+    try {
+      await deleteImageFromImageKit(String(asset.file_id));
+
+      await db.collection("media_assets").deleteOne({
+        media_id: asset.media_id,
+        file_id: asset.file_id,
+      });
+    } catch (error) {
+      console.error("Failed to delete expired ImageKit image:", error);
+    }
+  }
+
+  // Clean expired legacy GridFS files.
   const expiredFiles = await db
     .collection("media.files")
     .find({
       "metadata.expires_at": {
-        $lte: new Date(),
+        $lte: now,
       },
     })
     .project({ _id: 1 })
+    .limit(100)
     .toArray();
 
   if (expiredFiles.length === 0) return;
@@ -182,6 +214,11 @@ router.post("/media/uploads", async (req, res): Promise<void> => {
     chunkCount !== Math.ceil(size / CHUNK_SIZE)
   ) {
     res.status(400).json({ error: "Invalid attachment." });
+    return;
+  }
+
+  if (mediaType(mimeType) === "image" && !isImageKitConfigured()) {
+    res.status(503).json({ error: "Image uploads are unavailable." });
     return;
   }
 
@@ -356,6 +393,7 @@ router.post(
       return;
     }
 
+    const buffers: Buffer[] = [];
     let receivedSize = 0;
 
     for (let index = 0; index < chunks.length; index += 1) {
@@ -366,7 +404,9 @@ router.post(
         return;
       }
 
-      receivedSize += toBuffer(chunks[index].data).length;
+      const chunkBuffer = toBuffer(chunks[index].data);
+      buffers.push(chunkBuffer);
+      receivedSize += chunkBuffer.length;
     }
 
     if (receivedSize !== Number(upload.size)) {
@@ -376,33 +416,102 @@ router.post(
       return;
     }
 
+    const mimeType = String(upload.mime_type);
+    const type = mediaType(mimeType);
+    const fileName = String(upload.file_name);
+    const size = Number(upload.size);
+    const expiresAt = new Date(Date.now() + UPLOAD_LIFETIME_MS);
+
+    // Images are stored in ImageKit.
+    if (type === "image") {
+      let uploadedFileId: string | null = null;
+
+      try {
+        if (!isImageKitConfigured()) {
+          throw new Error("ImageKit is not configured.");
+        }
+
+        const imageBuffer = Buffer.concat(buffers);
+
+        const uploaded = await uploadImageToImageKit(
+          imageBuffer,
+          fileName,
+          mimeType,
+        );
+
+        uploadedFileId = uploaded.fileId;
+
+        const mediaId = randomUUID();
+
+        await db.collection("media_assets").insertOne({
+          media_id: mediaId,
+          provider: "imagekit",
+          file_id: uploaded.fileId,
+          file_path: uploaded.filePath,
+          file_name: fileName,
+          mime_type: mimeType,
+          media_type: "image",
+          size,
+          owner_id: userId,
+          conversation_id: String(upload.conversation_id),
+          created_at: new Date(),
+          expires_at: expiresAt,
+          message_id: null,
+          both_read_at: null,
+        });
+
+        await removeUpload(db, uploadId);
+
+        res.status(201).json({
+          media_id: mediaId,
+          media_type: "image",
+          media_name: fileName,
+          media_mime_type: mimeType,
+          media_size: size,
+        });
+
+        return;
+      } catch (error) {
+        if (uploadedFileId) {
+          await deleteImageFromImageKit(uploadedFileId).catch(
+            cleanupError => {
+              console.error(
+                "Failed to clean up ImageKit upload:",
+                cleanupError,
+              );
+            },
+          );
+        }
+
+        throw error;
+      }
+    }
+
+    // Non-image attachments continue using MongoDB GridFS.
     const bucket = getMediaBucket(db);
     const fileId = new ObjectId();
 
     const source = Readable.from(
       (async function* () {
-        for (const chunk of chunks) {
-          yield toBuffer(chunk.data);
+        for (const buffer of buffers) {
+          yield buffer;
         }
       })(),
     );
 
     const destination = bucket.openUploadStreamWithId(
       fileId,
-      String(upload.file_name),
+      fileName,
       {
         metadata: {
           owner_id: userId,
           conversation_id: String(upload.conversation_id),
           upload_id: uploadId,
-          media_type: mediaType(String(upload.mime_type)),
-          mime_type: String(upload.mime_type),
-          size: Number(upload.size),
+          media_type: type,
+          mime_type: mimeType,
+          size,
           created_at: new Date(),
-
-          // If no message is created, remove this file after 30 minutes.
-          // Creating a message replaces this with the message expiry.
-          expires_at: new Date(Date.now() + UPLOAD_LIFETIME_MS),
+          expires_at: expiresAt,
         },
       },
     );
@@ -414,10 +523,10 @@ router.post(
 
       res.status(201).json({
         media_id: fileId.toHexString(),
-        media_type: mediaType(String(upload.mime_type)),
-        media_name: String(upload.file_name),
-        media_mime_type: String(upload.mime_type),
-        media_size: Number(upload.size),
+        media_type: type,
+        media_name: fileName,
+        media_mime_type: mimeType,
+        media_size: size,
       });
     } catch (error) {
       await bucket.delete(fileId).catch(() => undefined);
@@ -434,10 +543,7 @@ router.get("/media/:mediaId", async (req, res): Promise<void> => {
     return;
   }
 
-  if (!ObjectId.isValid(req.params.mediaId)) {
-    res.status(404).json({ error: "Attachment not found." });
-    return;
-  }
+  const mediaId = String(req.params.mediaId);
 
   const db = await getMongoDb();
 
@@ -448,7 +554,109 @@ router.get("/media/:mediaId", async (req, res): Promise<void> => {
 
   await cleanExpiredMedia(db);
 
-  const fileId = new ObjectId(req.params.mediaId);
+  // Check ImageKit assets first. Their IDs are UUIDs.
+  const imageAsset = await db.collection("media_assets").findOne({
+    media_id: mediaId,
+    provider: "imagekit",
+    owner_id: { $exists: true },
+  });
+
+  if (imageAsset) {
+    const conversationId = String(imageAsset.conversation_id ?? "");
+
+    const conversation = await getAuthorizedConversation(
+      db,
+      conversationId,
+      userId,
+    );
+
+    if (!conversation) {
+      res.status(403).json({ error: "Chat access denied." });
+      return;
+    }
+
+    const message = await db.collection("messages").findOne({
+      conversation_id: conversationId,
+      media_id: mediaId,
+    });
+
+    if (!message) {
+      res.status(404).json({ error: "Attachment not found." });
+      return;
+    }
+
+    if (
+      isExpired(imageAsset.expires_at) ||
+      isExpired(message.expires_at) ||
+      isExpired(message.media_expires_at)
+    ) {
+      res.status(410).json({ error: "Attachment has expired." });
+      return;
+    }
+
+    try {
+      const imageUrl = buildImageKitImageUrl(
+        String(imageAsset.file_path),
+        60,
+      );
+
+      const imageResponse = await fetch(imageUrl, {
+        method: "GET",
+        redirect: "error",
+        signal: AbortSignal.timeout(30_000),
+      });
+
+      if (!imageResponse.ok) {
+        res.status(502).json({ error: "Unable to retrieve attachment." });
+        return;
+      }
+
+      if (!imageResponse.body) {
+        res.status(502).json({ error: "Unable to retrieve attachment." });
+        return;
+      }
+
+      const imageBuffer = Buffer.from(
+        await imageResponse.arrayBuffer(),
+      );
+
+      res.setHeader(
+        "Content-Type",
+        imageResponse.headers.get("content-type") ??
+          String(imageAsset.mime_type ?? "application/octet-stream"),
+      );
+
+      res.setHeader("Content-Length", String(imageBuffer.length));
+
+      res.setHeader(
+        "Content-Disposition",
+        `inline; filename="${safeFileName(imageAsset.file_name)}"`,
+      );
+
+      res.setHeader("Cache-Control", "private, no-store");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+
+      res.status(200).end(imageBuffer);
+    } catch (error) {
+      console.error("ImageKit image delivery failed:", error);
+
+      if (!res.headersSent) {
+        res.status(502).json({
+          error: "Unable to retrieve attachment.",
+        });
+      }
+    }
+
+    return;
+  }
+
+  // Legacy GridFS media IDs remain supported.
+  if (!ObjectId.isValid(mediaId)) {
+    res.status(404).json({ error: "Attachment not found." });
+    return;
+  }
+
+  const fileId = new ObjectId(mediaId);
   const bucket = getMediaBucket(db);
 
   const file = await db.collection("media.files").findOne({
@@ -488,7 +696,8 @@ router.get("/media/:mediaId", async (req, res): Promise<void> => {
 
   if (
     isExpired(message.expires_at) ||
-    isExpired(message.media_expires_at)
+    isExpired(message.media_expires_at) ||
+    isExpired(file.metadata?.expires_at)
   ) {
     res.status(410).json({ error: "Attachment has expired." });
     return;
