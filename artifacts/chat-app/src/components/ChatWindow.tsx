@@ -1,5 +1,6 @@
 
 import { useState, useRef, useEffect } from "react";
+import { createPortal } from "react-dom";
 import {
   Search,
   MoreVertical,
@@ -74,14 +75,13 @@ export function ChatWindow({
   const [uploading, setUploading] = useState(false);
   const [clearingChat, setClearingChat] = useState(false);
 
-  // Hidden messages are persisted on the server for this user.
   const [hiddenMessageIds, setHiddenMessageIds] = useState<Set<string>>(
     () => new Set(),
   );
 
-  const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const chatSearchRef = useRef<HTMLInputElement>(null);
@@ -99,6 +99,7 @@ export function ChatWindow({
 
   const isOnline = (lastSeen?: string | null) => {
     if (!lastSeen) return false;
+
     return Date.now() - new Date(lastSeen).getTime() < 5 * 60 * 1000;
   };
 
@@ -107,7 +108,10 @@ export function ChatWindow({
 
     const date = new Date(lastSeen);
 
-    if (isToday(date)) return `last seen today at ${format(date, "HH:mm")}`;
+    if (isToday(date)) {
+      return `last seen today at ${format(date, "HH:mm")}`;
+    }
+
     if (isYesterday(date)) {
       return `last seen yesterday at ${format(date, "HH:mm")}`;
     }
@@ -125,6 +129,7 @@ export function ChatWindow({
 
   useEffect(() => {
     const messagesPane = containerRef.current;
+
     if (!messagesPane) return;
 
     messagesPane.scrollTo({
@@ -141,12 +146,21 @@ export function ChatWindow({
     setShowChatSearch(false);
     setChatSearch("");
     setClearingChat(false);
+    setSendError(null);
+    setSelectedFile(null);
+    setInput("");
   }, [conversationId]);
 
   const handleScroll = () => {
-    if (!containerRef.current) return;
+    const messagesPane = containerRef.current;
 
-    const { scrollTop, scrollHeight, clientHeight } = containerRef.current;
+    if (!messagesPane) return;
+
+    const {
+      scrollTop,
+      scrollHeight,
+      clientHeight,
+    } = messagesPane;
 
     setShowScrollBtn(
       scrollHeight - scrollTop - clientHeight > 200,
@@ -155,6 +169,7 @@ export function ChatWindow({
 
   const scrollToBottom = () => {
     const messagesPane = containerRef.current;
+
     if (!messagesPane) return;
 
     messagesPane.scrollTo({
@@ -212,10 +227,15 @@ export function ChatWindow({
 
     try {
       const error = await sendPromise;
-      if (error) setSendError(error);
+
+      if (error) {
+        setSendError(error);
+      }
     } catch (error) {
       setSendError(
-        error instanceof Error ? error.message : "Failed to send message.",
+        error instanceof Error
+          ? error.message
+          : "Failed to send message.",
       );
     } finally {
       setUploading(false);
@@ -227,7 +247,10 @@ export function ChatWindow({
 
     try {
       const error = await retryMessage(messageId);
-      if (error) setSendError(error);
+
+      if (error) {
+        setSendError(error);
+      }
     } catch (error) {
       setSendError(
         error instanceof Error ? error.message : "Upload failed.",
@@ -279,7 +302,6 @@ export function ChatWindow({
     }
   };
 
-  // Delete for everyone: uses the existing sender-only backend operation.
   const handleDeleteForEveryone = async (messageId: string) => {
     try {
       await deleteMessage(messageId);
@@ -289,7 +311,6 @@ export function ChatWindow({
     }
   };
 
-  // Delete for me: hide the message only for the authenticated user.
   const handleDeleteForMe = async (messageId: string) => {
     setSendError(null);
 
@@ -315,7 +336,7 @@ export function ChatWindow({
         throw new Error("Failed to delete message.");
       }
 
-      setHiddenMessageIds(previous => {
+      setHiddenMessageIds((previous) => {
         const next = new Set(previous);
         next.add(messageId);
         return next;
@@ -331,7 +352,6 @@ export function ChatWindow({
     }
   };
 
-  // Clear chat: hide existing messages for this user only.
   const handleClearChat = async () => {
     if (clearingChat) return;
 
@@ -361,7 +381,7 @@ export function ChatWindow({
         throw new Error("Failed to clear chat.");
       }
 
-      setHiddenMessageIds(previous => {
+      setHiddenMessageIds((previous) => {
         const next = new Set(previous);
 
         for (const message of messages) {
@@ -396,6 +416,7 @@ export function ChatWindow({
   const getDateLabel = (date: Date) => {
     if (isToday(date)) return "Today";
     if (isYesterday(date)) return "Yesterday";
+
     return format(date, "MMMM d, yyyy");
   };
 
@@ -408,7 +429,10 @@ export function ChatWindow({
     if (last?.date === date) {
       last.messages.push(message);
     } else {
-      acc.push({ date, messages: [message] });
+      acc.push({
+        date,
+        messages: [message],
+      });
     }
 
     return acc;
@@ -417,9 +441,9 @@ export function ChatWindow({
   const normalizedChatSearch = chatSearch.trim().toLowerCase();
 
   const visibleGroupedMessages = groupedMessages
-    .map(group => ({
+    .map((group) => ({
       ...group,
-      messages: group.messages.filter(message => {
+      messages: group.messages.filter((message) => {
         if (hiddenMessageIds.has(message.id)) return false;
 
         return (
@@ -430,15 +454,24 @@ export function ChatWindow({
         );
       }),
     }))
-    .filter(group => group.messages.length > 0);
+    .filter((group) => group.messages.length > 0);
 
   return (
-    <div className="relative flex h-full max-h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#efeae2] dark:bg-gray-950">
+    <div
+      ref={rootRef}
+      className="
+        chat-window-boundary
+        relative isolate z-0
+        flex h-full max-h-full min-h-0
+        w-full min-w-0 max-w-full
+        flex-1 flex-col
+        overflow-hidden overscroll-none
+        bg-[#efeae2] dark:bg-gray-950
+        [contain:layout_paint]
+      "
+    >
       {/* Chat header */}
-      <div
-        className="chat-mobile-header relative z-50 flex h-16 flex-none items-center gap-2 border-b border-gray-200 bg-[#f0f2f5] px-3 shadow-sm dark:border-gray-800 dark:bg-gray-900"
-        style={{ top: "var(--chat-viewport-top, 0px)" }}
-      >
+      <div className="chat-mobile-header relative z-10 flex min-h-16 w-full min-w-0 max-w-full flex-none items-center gap-2 overflow-hidden border-b border-gray-200 bg-[#f0f2f5] px-2 shadow-sm dark:border-gray-800 dark:bg-gray-900 sm:px-3">
         {onBack && (
           <button
             type="button"
@@ -479,7 +512,7 @@ export function ChatWindow({
           </p>
         </div>
 
-        <div className="flex flex-shrink-0 items-center gap-1">
+        <div className="flex flex-shrink-0 items-center gap-0.5 sm:gap-1">
           <button
             type="button"
             onClick={openChatSearch}
@@ -492,7 +525,7 @@ export function ChatWindow({
           <div className="relative">
             <button
               type="button"
-              onClick={() => setShowMenu(value => !value)}
+              onClick={() => setShowMenu((value) => !value)}
               aria-label="Chat options"
               aria-expanded={showMenu}
               className="rounded-full p-2 text-gray-500 transition-colors hover:bg-gray-200 dark:text-gray-400 dark:hover:bg-gray-800"
@@ -501,11 +534,11 @@ export function ChatWindow({
             </button>
 
             {showMenu && (
-              <div className="absolute right-0 top-11 z-[70] w-48 overflow-hidden rounded-xl border border-gray-200 bg-white py-1 shadow-2xl dark:border-gray-700 dark:bg-gray-800">
+              <div className="absolute right-0 top-11 z-20 w-56 min-w-[13rem] overflow-hidden rounded-xl border border-gray-200 bg-white py-1 shadow-2xl dark:border-gray-700 dark:bg-gray-800">
                 <button
                   type="button"
                   onClick={openChatSearch}
-                  className="w-full px-4 py-2.5 text-left text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700"
+                  className="w-full whitespace-nowrap px-4 py-3 text-left text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700"
                 >
                   Search in chat
                 </button>
@@ -516,7 +549,7 @@ export function ChatWindow({
                     setShowMenu(false);
                     scrollToBottom();
                   }}
-                  className="w-full px-4 py-2.5 text-left text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700"
+                  className="w-full whitespace-nowrap px-4 py-3 text-left text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700"
                 >
                   Scroll to latest
                 </button>
@@ -527,7 +560,7 @@ export function ChatWindow({
                   type="button"
                   onClick={() => void handleClearChat()}
                   disabled={clearingChat}
-                  className="w-full px-4 py-2.5 text-left text-sm text-red-600 hover:bg-red-50 disabled:opacity-50 dark:text-red-400 dark:hover:bg-red-950/30"
+                  className="w-full whitespace-nowrap px-4 py-3 text-left text-sm text-red-600 hover:bg-red-50 disabled:opacity-50 dark:text-red-400 dark:hover:bg-red-950/30"
                 >
                   {clearingChat ? "Clearing chat..." : "Clear chat"}
                 </button>
@@ -539,13 +572,13 @@ export function ChatWindow({
 
       {/* Chat search */}
       {showChatSearch && (
-        <div className="relative z-40 flex h-12 flex-none items-center gap-2 border-b border-gray-200 bg-white px-3 dark:border-gray-800 dark:bg-gray-900">
+        <div className="relative z-10 flex h-12 w-full min-w-0 max-w-full flex-none items-center gap-2 overflow-hidden border-b border-gray-200 bg-white px-3 dark:border-gray-800 dark:bg-gray-900">
           <Search className="h-4 w-4 flex-shrink-0 text-gray-400" />
 
           <input
             ref={chatSearchRef}
             value={chatSearch}
-            onChange={event => setChatSearch(event.target.value)}
+            onChange={(event) => setChatSearch(event.target.value)}
             placeholder="Search messages"
             className="min-w-0 flex-1 bg-transparent text-sm text-gray-900 focus:outline-none dark:text-white"
           />
@@ -574,11 +607,18 @@ export function ChatWindow({
         </div>
       )}
 
-      {/* Messages area - original faint ChatWeaver wallpaper retained */}
+      {/* Messages area */}
       <div
         ref={containerRef}
         onScroll={handleScroll}
-        className="relative isolate flex min-h-0 min-w-0 flex-1 basis-0 flex-col overflow-x-hidden overflow-y-auto overscroll-contain px-3 pb-4 pt-4 sm:px-4"
+        className="
+          relative isolate z-0
+          flex min-h-0 min-w-0 w-full max-w-full
+          flex-1 basis-0 flex-col
+          overflow-x-hidden overflow-y-auto
+          overscroll-contain
+          px-3 pb-4 pt-4 sm:px-4
+        "
         style={{
           backgroundColor: "#efeae2",
           backgroundImage:
@@ -586,58 +626,63 @@ export function ChatWindow({
         }}
       >
         {loading && messages.length === 0 ? (
-          <div className="flex h-full min-h-40 items-center justify-center">
+          <div className="flex min-h-40 flex-1 items-center justify-center">
             <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#128C7E] border-t-transparent" />
           </div>
         ) : (
           <>
-            {visibleGroupedMessages.map(({ date, messages: dayMessages }) => (
-              <div key={date} className="relative min-w-0">
-                <div className="relative z-0 my-4 flex justify-center">
-                  <span className="rounded-full bg-white/80 px-3 py-1 text-xs text-gray-500 shadow-sm dark:bg-gray-800/80 dark:text-gray-400">
-                    {date}
-                  </span>
+            {visibleGroupedMessages.map(
+              ({ date, messages: dayMessages }) => (
+                <div key={date} className="w-full min-w-0 max-w-full">
+                  <div className="my-4 flex justify-center">
+                    <span className="rounded-full bg-white/80 px-3 py-1 text-xs text-gray-500 shadow-sm dark:bg-gray-800/80 dark:text-gray-400">
+                      {date}
+                    </span>
+                  </div>
+
+                  {dayMessages.map((message, index) => {
+                    const isMe = message.sender_id === user?.id;
+
+                    const showAvatar =
+                      !isMe &&
+                      (index === 0 ||
+                        dayMessages[index - 1]?.sender_id !==
+                          message.sender_id);
+
+                    const isConsecutive =
+                      index > 0 &&
+                      dayMessages[index - 1]?.sender_id ===
+                        message.sender_id;
+
+                    return (
+                      <MessageBubble
+                        key={message.id}
+                        msg={message}
+                        isMe={isMe}
+                        showAvatar={showAvatar}
+                        isConsecutive={isConsecutive}
+                        isGroup={conv?.is_group ?? false}
+                        recipientOnline={
+                          !conv?.is_group && conv?.other_user
+                            ? isOnline(conv.other_user.last_seen)
+                            : false
+                        }
+                        isHovered={hoveredId === message.id}
+                        boundaryRef={rootRef}
+                        onHover={setHoveredId}
+                        onReply={setReplyTo}
+                        onDeleteForEveryone={handleDeleteForEveryone}
+                        onDeleteForMe={handleDeleteForMe}
+                        onRetry={handleRetry}
+                      />
+                    );
+                  })}
                 </div>
-
-                {dayMessages.map((message, index) => {
-                  const isMe = message.sender_id === user?.id;
-
-                  const showAvatar =
-                    !isMe &&
-                    (index === 0 ||
-                      dayMessages[index - 1]?.sender_id !== message.sender_id);
-
-                  const isConsecutive =
-                    index > 0 &&
-                    dayMessages[index - 1]?.sender_id === message.sender_id;
-
-                  return (
-                    <MessageBubble
-                      key={message.id}
-                      msg={message}
-                      isMe={isMe}
-                      showAvatar={showAvatar}
-                      isConsecutive={isConsecutive}
-                      isGroup={conv?.is_group ?? false}
-                      recipientOnline={
-                        !conv?.is_group && conv?.other_user
-                          ? isOnline(conv.other_user.last_seen)
-                          : false
-                      }
-                      isHovered={hoveredId === message.id}
-                      onHover={setHoveredId}
-                      onReply={setReplyTo}
-                      onDeleteForEveryone={handleDeleteForEveryone}
-                      onDeleteForMe={handleDeleteForMe}
-                      onRetry={handleRetry}
-                    />
-                  );
-                })}
-              </div>
-            ))}
+              ),
+            )}
 
             {typingUsers.length > 0 && (
-              <div className="relative z-0 mt-2 flex min-w-0 items-center gap-2">
+              <div className="mt-2 flex min-w-0 items-center gap-2">
                 <Avatar
                   src={typingUsers[0].profile_picture}
                   name={typingUsers[0].name}
@@ -673,8 +718,6 @@ export function ChatWindow({
                   No matching messages
                 </p>
               )}
-
-            <div ref={messagesEndRef} />
           </>
         )}
       </div>
@@ -685,7 +728,7 @@ export function ChatWindow({
           type="button"
           onClick={scrollToBottom}
           aria-label="Scroll to latest message"
-          className="absolute bottom-24 right-4 z-40 flex h-10 w-10 items-center justify-center rounded-full bg-white text-gray-600 shadow-lg transition-colors hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700 sm:right-6"
+          className="absolute bottom-24 right-4 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-white text-gray-600 shadow-lg transition-colors hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700 sm:right-6"
         >
           <ChevronDown className="h-5 w-5" />
         </button>
@@ -695,7 +738,7 @@ export function ChatWindow({
       {sendError && (
         <div
           role="alert"
-          className="shrink-0 border-t border-red-200 bg-red-50 px-4 py-2 text-xs font-medium text-red-600 dark:border-red-900 dark:bg-red-950/30 dark:text-red-400"
+          className="relative z-10 w-full min-w-0 flex-none border-t border-red-200 bg-red-50 px-4 py-2 text-xs font-medium text-red-600 dark:border-red-900 dark:bg-red-950/30 dark:text-red-400"
         >
           {sendError}
         </div>
@@ -703,7 +746,7 @@ export function ChatWindow({
 
       {/* Reply preview */}
       {replyTo && (
-        <div className="relative z-20 flex shrink-0 items-center gap-3 border-t border-gray-200 bg-white px-4 py-2 dark:border-gray-800 dark:bg-gray-900">
+        <div className="relative z-10 flex w-full min-w-0 flex-none items-center gap-3 overflow-hidden border-t border-gray-200 bg-white px-3 py-2 sm:px-4 dark:border-gray-800 dark:bg-gray-900">
           <div className="min-w-0 flex-1 rounded-lg border-l-4 border-[#128C7E] bg-[#f0f2f5] px-3 py-2 dark:bg-gray-800">
             <p className="text-xs font-semibold text-[#128C7E]">
               {replyTo.sender?.name}
@@ -726,8 +769,8 @@ export function ChatWindow({
       )}
 
       {/* Message composer */}
-      <div className="relative z-20 flex shrink-0 items-end gap-2 bg-[#f0f2f5] px-2 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] dark:bg-gray-900 sm:gap-3 sm:px-4">
-        <div className="flex flex-shrink-0 items-center gap-1">
+      <div className="relative z-10 flex w-full min-w-0 max-w-full flex-none items-end gap-1 overflow-hidden bg-[#f0f2f5] px-2 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] sm:gap-3 sm:px-4 dark:bg-gray-900">
+        <div className="flex flex-shrink-0 items-center gap-0.5 sm:gap-1">
           <input
             ref={fileInputRef}
             type="file"
@@ -764,7 +807,7 @@ export function ChatWindow({
           </button>
         </div>
 
-        <div className="relative flex min-w-0 flex-1 items-end rounded-2xl bg-white shadow-sm dark:bg-gray-800">
+        <div className="relative flex min-h-11 min-w-0 flex-1 items-end rounded-2xl bg-white shadow-sm dark:bg-gray-800">
           {selectedFile && (
             <SelectedFilePreview
               file={selectedFile}
@@ -776,7 +819,7 @@ export function ChatWindow({
             ref={inputRef}
             data-testid="input-message"
             value={input}
-            onChange={event => {
+            onChange={(event) => {
               setInput(event.target.value);
               startTyping();
             }}
@@ -784,8 +827,7 @@ export function ChatWindow({
             onBlur={stopTyping}
             placeholder="Type a message"
             rows={1}
-            className="max-h-32 min-w-0 flex-1 resize-none overflow-y-auto bg-transparent px-4 py-3 text-sm text-gray-900 placeholder-gray-400 focus:outline-none dark:text-white"
-            style={{ minHeight: "44px" }}
+            className="max-h-32 min-h-11 min-w-0 flex-1 resize-none overflow-y-auto bg-transparent px-3 py-3 text-sm text-gray-900 placeholder-gray-400 focus:outline-none sm:px-4 dark:text-white"
           />
         </div>
 
@@ -890,11 +932,19 @@ interface BubbleProps {
   isGroup: boolean;
   recipientOnline: boolean;
   isHovered: boolean;
+  boundaryRef: React.RefObject<HTMLDivElement | null>;
   onHover: (id: string | null) => void;
   onReply: (msg: MessageWithSender) => void;
   onDeleteForEveryone: (id: string) => void;
   onDeleteForMe: (id: string) => void;
   onRetry: (id: string) => void;
+}
+
+interface MenuPosition {
+  top: number;
+  left: number;
+  width: number;
+  maxHeight: number;
 }
 
 function MessageBubble({
@@ -905,6 +955,7 @@ function MessageBubble({
   isGroup,
   recipientOnline,
   isHovered,
+  boundaryRef,
   onHover,
   onReply,
   onDeleteForEveryone,
@@ -912,8 +963,16 @@ function MessageBubble({
   onRetry,
 }: BubbleProps) {
   const [actionMenuOpen, setActionMenuOpen] = useState(false);
+  const [menuPosition, setMenuPosition] =
+    useState<MenuPosition | null>(null);
 
-  const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
+
   const touchStart = useRef<{ x: number; y: number } | null>(null);
   const swipeHandled = useRef(false);
 
@@ -921,6 +980,111 @@ function MessageBubble({
     msg.content === null && msg.is_edited && !msg.media_id;
 
   const isSystem = msg.is_system;
+
+  const updateMenuPosition = () => {
+    const trigger = triggerRef.current;
+    const boundary = boundaryRef.current;
+
+    if (!trigger || !boundary) return;
+
+    const triggerRect = trigger.getBoundingClientRect();
+    const boundaryRect = boundary.getBoundingClientRect();
+
+    const edgePadding = 8;
+    const preferredWidth = 208;
+
+    const availableWidth = Math.max(
+      160,
+      boundaryRect.width - edgePadding * 2,
+    );
+
+    const width = Math.min(preferredWidth, availableWidth);
+
+    const minLeft = boundaryRect.left + edgePadding;
+    const maxLeft = boundaryRect.right - width - edgePadding;
+
+    const left = Math.max(
+      minLeft,
+      Math.min(triggerRect.right - width, maxLeft),
+    );
+
+    const estimatedHeight = menuRef.current?.offsetHeight ?? 112;
+
+    const availableHeight = Math.max(
+      80,
+      boundaryRect.height - edgePadding * 2,
+    );
+
+    const maxHeight = availableHeight;
+
+    const belowTop = triggerRect.bottom + 8;
+    const aboveTop = triggerRect.top - estimatedHeight - 8;
+
+    const fitsBelow =
+      belowTop + estimatedHeight <= boundaryRect.bottom - edgePadding;
+
+    const top = fitsBelow
+      ? belowTop
+      : Math.max(
+          boundaryRect.top + edgePadding,
+          aboveTop,
+        );
+
+    setMenuPosition({
+      top,
+      left,
+      width,
+      maxHeight,
+    });
+  };
+
+  useEffect(() => {
+    if (!actionMenuOpen) {
+      setMenuPosition(null);
+      return;
+    }
+
+    const update = () => updateMenuPosition();
+
+    update();
+
+    const animationFrame = window.requestAnimationFrame(update);
+
+    const boundary = boundaryRef.current;
+
+    window.addEventListener("resize", update);
+
+    boundary?.addEventListener("scroll", update, true);
+
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node;
+
+      if (
+        !menuRef.current?.contains(target) &&
+        !triggerRef.current?.contains(target)
+      ) {
+        setActionMenuOpen(false);
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setActionMenuOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+
+    return () => {
+      window.cancelAnimationFrame(animationFrame);
+      window.removeEventListener("resize", update);
+      boundary?.removeEventListener("scroll", update, true);
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [actionMenuOpen, boundaryRef]);
 
   useEffect(() => {
     return () => {
@@ -937,7 +1101,9 @@ function MessageBubble({
     }
   };
 
-  const handleTouchStart = (event: React.TouchEvent<HTMLDivElement>) => {
+  const handleTouchStart = (
+    event: React.TouchEvent<HTMLDivElement>,
+  ) => {
     if (isDeleted || event.touches.length !== 1) return;
 
     const touch = event.touches[0];
@@ -956,8 +1122,11 @@ function MessageBubble({
     }, 550);
   };
 
-  const handleTouchMove = (event: React.TouchEvent<HTMLDivElement>) => {
+  const handleTouchMove = (
+    event: React.TouchEvent<HTMLDivElement>,
+  ) => {
     const start = touchStart.current;
+
     if (!start || event.touches.length !== 1) return;
 
     const touch = event.touches[0];
@@ -1006,8 +1175,8 @@ function MessageBubble({
 
   if (isSystem) {
     return (
-      <div className="relative z-0 my-2 flex justify-center">
-        <span className="max-w-xs rounded-full bg-[#d9fdd3] px-3 py-1 text-center text-xs text-gray-600 shadow-sm dark:bg-[#005c4b]/40 dark:text-gray-300">
+      <div className="my-2 flex min-w-0 justify-center">
+        <span className="max-w-full rounded-full bg-[#d9fdd3] px-3 py-1 text-center text-xs text-gray-600 shadow-sm dark:bg-[#005c4b]/40 dark:text-gray-300">
           {msg.content}
         </span>
       </div>
@@ -1024,11 +1193,12 @@ function MessageBubble({
 
   return (
     <div
-      className={`relative mb-1 flex items-end gap-2 ${
-        isMe ? "flex-row-reverse" : "flex-row"
-      } ${isConsecutive ? "mt-0.5" : "mt-3"} ${
-        active ? "z-40" : "z-0"
-      }`}
+      className={`
+        relative mb-1 flex w-full min-w-0 max-w-full items-end gap-2
+        ${isMe ? "flex-row-reverse" : "flex-row"}
+        ${isConsecutive ? "mt-0.5" : "mt-3"}
+        ${active ? "z-10" : "z-0"}
+      `}
       onMouseEnter={() => onHover(msg.id)}
       onMouseLeave={() => {
         if (!actionMenuOpen) {
@@ -1049,84 +1219,118 @@ function MessageBubble({
       )}
 
       <div
-        className={`group relative min-w-0 max-w-[85%] sm:max-w-[75%] lg:max-w-[65%] ${
-          active ? "z-40" : "z-0"
-        }`}
+        className={`
+          group relative min-w-0
+          max-w-[calc(100%-2.5rem)]
+          sm:max-w-[75%] lg:max-w-[65%]
+          ${active ? "z-10" : "z-0"}
+        `}
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
         onTouchCancel={handleTouchEnd}
         style={{ touchAction: "pan-y" }}
       >
-        {!isDeleted && isHovered && (
-          <div className="absolute -top-3 right-2 z-50">
+        {!isDeleted && (
+          <div
+            className={`
+              absolute -top-3 right-2 z-10
+              transition-opacity duration-150
+              opacity-100
+              sm:opacity-0
+              sm:group-hover:opacity-100
+              sm:group-focus-within:opacity-100
+              ${active ? "sm:opacity-100" : ""}
+            `}
+          >
             <button
+              ref={triggerRef}
               type="button"
-              onClick={() => setActionMenuOpen(value => !value)}
+              onClick={() => setActionMenuOpen((value) => !value)}
               aria-label="Message options"
               aria-haspopup="menu"
               aria-expanded={actionMenuOpen}
-              className="flex h-7 w-7 items-center justify-center rounded-full bg-white text-gray-600 shadow-lg ring-1 ring-black/5 transition-colors hover:bg-gray-100 dark:bg-gray-700 dark:text-gray-200 dark:ring-white/10 dark:hover:bg-gray-600"
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-white text-gray-600 shadow-lg ring-1 ring-black/5 transition-colors hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-[#128C7E] dark:bg-gray-700 dark:text-gray-200 dark:ring-white/10 dark:hover:bg-gray-600"
             >
               <ChevronDown className="h-4 w-4" />
             </button>
           </div>
         )}
 
-        {actionMenuOpen && !isDeleted && (
-          <div
-            role="menu"
-            onMouseEnter={() => onHover(msg.id)}
-            className="absolute right-0 top-6 z-[60] min-w-44 overflow-hidden rounded-lg border border-gray-200 bg-white py-1 shadow-2xl dark:border-gray-700 dark:bg-gray-800"
-          >
-            <button
-              type="button"
-              role="menuitem"
-              onClick={handleReply}
-              className="flex w-full items-center gap-3 px-3 py-2.5 text-left text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700"
+        {actionMenuOpen &&
+          !isDeleted &&
+          menuPosition &&
+          createPortal(
+            <div
+              ref={menuRef}
+              role="menu"
+              onMouseEnter={() => onHover(msg.id)}
+              style={{
+                position: "fixed",
+                top: menuPosition.top,
+                left: menuPosition.left,
+                width: menuPosition.width,
+                maxHeight: menuPosition.maxHeight,
+                zIndex: 10000,
+              }}
+              className="
+                overflow-y-auto overscroll-contain
+                rounded-xl border border-gray-200
+                bg-white py-1.5 shadow-2xl
+                ring-1 ring-black/5
+                dark:border-gray-700 dark:bg-gray-800
+                dark:ring-white/10
+              "
             >
-              <Reply className="h-4 w-4" />
-              Reply
-            </button>
-
-            <button
-              type="button"
-              role="menuitem"
-              onClick={handleDeleteForMe}
-              className="flex w-full items-center gap-3 px-3 py-2.5 text-left text-sm text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/30"
-            >
-              <Trash2 className="h-4 w-4" />
-              Delete for me
-            </button>
-
-            {isMe && (
               <button
                 type="button"
                 role="menuitem"
-                onClick={handleDeleteForEveryone}
-                className="flex w-full items-center gap-3 px-3 py-2.5 text-left text-sm text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/30"
+                onClick={handleReply}
+                className="flex min-h-11 w-full items-center gap-3 whitespace-nowrap px-4 py-3 text-left text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700"
               >
-                <Trash2 className="h-4 w-4" />
-                Delete for everyone
+                <Reply className="h-4 w-4 flex-shrink-0" />
+                <span>Reply</span>
               </button>
-            )}
-          </div>
-        )}
 
-        <div className={`min-w-0 break-words px-3 py-2 shadow-sm ${bubbleClass}`}>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={handleDeleteForMe}
+                className="flex min-h-11 w-full items-center gap-3 whitespace-nowrap px-4 py-3 text-left text-sm text-red-600 transition-colors hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/30"
+              >
+                <Trash2 className="h-4 w-4 flex-shrink-0" />
+                <span>Delete for me</span>
+              </button>
+
+              {isMe && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={handleDeleteForEveryone}
+                  className="flex min-h-11 w-full items-center gap-3 whitespace-nowrap px-4 py-3 text-left text-sm text-red-600 transition-colors hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/30"
+                >
+                  <Trash2 className="h-4 w-4 flex-shrink-0" />
+                  <span>Delete for everyone</span>
+                </button>
+              )}
+            </div>,
+            document.body,
+          )}
+
+        <div className={`min-w-0 max-w-full break-words px-3 py-2 shadow-sm ${bubbleClass}`}>
           {isGroup && !isMe && showAvatar && (
-            <p className="mb-1 text-xs font-semibold text-[#128C7E]">
+            <p className="mb-1 break-words text-xs font-semibold text-[#128C7E]">
               {msg.sender?.name}
             </p>
           )}
 
           {msg.reply_to_message && (
             <div className="mb-2 min-w-0 rounded-lg border-l-2 border-[#128C7E] bg-black/5 px-2 py-1.5 dark:bg-white/10">
-              <p className="text-xs font-semibold text-[#128C7E]">
+              <p className="break-words text-xs font-semibold text-[#128C7E]">
                 {msg.reply_to_message.sender?.name}
               </p>
 
-              <p className="truncate text-xs text-gray-600 dark:text-gray-300">
+              <p className="break-words text-xs text-gray-600 dark:text-gray-300">
                 {msg.reply_to_message.content ?? "Message"}
               </p>
             </div>
@@ -1157,7 +1361,7 @@ function MessageBubble({
                   <audio
                     controls
                     src={msg.audio_url}
-                    className="h-8 max-w-[200px]"
+                    className="h-8 max-w-full"
                   />
                 )}
 
@@ -1219,7 +1423,9 @@ function MessageMedia({
   const [mediaUrl, setMediaUrl] = useState<string | null>(
     localUrl ?? null,
   );
+
   const [error, setError] = useState(false);
+
   const [loading, setLoading] = useState(
     Boolean(mediaId && !localUrl),
   );
@@ -1232,12 +1438,15 @@ function MessageMedia({
       setMediaUrl(localUrl);
       setLoading(false);
       setError(false);
+
       return;
     }
 
     if (!mediaId) {
       setMediaUrl(null);
       setLoading(false);
+      setError(false);
+
       return;
     }
 
@@ -1246,7 +1455,7 @@ function MessageMedia({
     setMediaUrl(null);
 
     getMediaBlob(mediaId)
-      .then(blob => {
+      .then((blob) => {
         if (!active) return;
 
         objectUrl = URL.createObjectURL(blob);
@@ -1262,13 +1471,16 @@ function MessageMedia({
 
     return () => {
       active = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
+
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+      }
     };
   }, [mediaId, localUrl]);
 
   if (loading) {
     return (
-      <div className="mb-2 flex h-28 w-48 items-center justify-center rounded-lg bg-black/5 dark:bg-white/10">
+      <div className="mb-2 flex h-28 w-48 max-w-full items-center justify-center rounded-lg bg-black/5 dark:bg-white/10">
         <div className="h-6 w-6 animate-spin rounded-full border-2 border-[#128C7E] border-t-transparent" />
       </div>
     );
@@ -1276,8 +1488,8 @@ function MessageMedia({
 
   if (error || (!mediaUrl && !uploadError)) {
     return (
-      <div className="mb-2 flex items-center gap-2 text-xs text-gray-500">
-        <FileText className="h-4 w-4" />
+      <div className="mb-2 flex min-w-0 items-center gap-2 text-xs text-gray-500">
+        <FileText className="h-4 w-4 flex-shrink-0" />
         Attachment unavailable
       </div>
     );
@@ -1286,20 +1498,20 @@ function MessageMedia({
   const url = mediaUrl;
 
   return (
-    <div className="mb-2 min-w-0">
+    <div className="mb-2 min-w-0 max-w-full">
       {url &&
         (mediaType === "image" || mimeType?.startsWith("image/")) && (
           <a
             href={url}
             target="_blank"
             rel="noopener noreferrer"
-            className="block"
+            className="block max-w-full"
           >
             <img
               src={url}
               alt={mediaName ?? "Image attachment"}
               loading="lazy"
-              className="max-h-80 max-w-full rounded-lg object-contain"
+              className="block max-h-80 max-w-full rounded-lg object-contain"
             />
           </a>
         )}
@@ -1360,8 +1572,9 @@ function MessageMedia({
       )}
 
       {uploadError && (
-        <div className="mt-2 flex items-center gap-2 text-[11px] text-red-600 dark:text-red-400">
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-red-600 dark:text-red-400">
           <span>Upload failed.</span>
+
           <button
             type="button"
             onClick={onRetry}
@@ -1413,6 +1626,7 @@ function DoubleTick({ blue = false }: { blue?: boolean }) {
         strokeLinejoin="round"
         fill="none"
       />
+
       <path
         d="M5 5.5L8.5 9L14 2"
         stroke={color}

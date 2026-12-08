@@ -118,6 +118,17 @@ router.get("/notifications", async (req, res): Promise<void> => {
         .toArray()
     : [];
 
+  // A notification with a saved reply has already been answered.
+  // Exclude it permanently from the recipient's notification feed.
+  const repliedNotificationIds = new Set(
+    replies.map((reply) => String(reply.notification_id)),
+  );
+
+  const visibleNotifications = notifications.filter(
+    (notification) =>
+      !repliedNotificationIds.has(String(notification.id)),
+  );
+
   const repliesByNotification = new Map<string, Document[]>();
 
   for (const reply of replies) {
@@ -132,7 +143,7 @@ router.get("/notifications", async (req, res): Promise<void> => {
 
   res.json(
     GetMyNotificationsResponse.parse(
-      notifications.map((notification) => ({
+      visibleNotifications.map((notification) => ({
         id: String(notification.id),
         recipient_id: String(notification.recipient_id),
         type:
@@ -364,6 +375,21 @@ router.post(
     ) {
       res.status(404).json({
         error: "This notification has expired.",
+      });
+      return;
+    }
+
+    // Prevent duplicate replies to the same notification.
+    const existingReply = await db
+      .collection("notification_replies")
+      .findOne({
+        recipient_id: userId,
+        notification_id: params.data.id,
+      });
+
+    if (existingReply) {
+      res.status(409).json({
+        error: "You have already responded to this notification.",
       });
       return;
     }

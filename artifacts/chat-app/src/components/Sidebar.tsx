@@ -50,6 +50,10 @@ interface SidebarProps {
   selectedAdminChatId: string | null;
   onSelectConversation: (id: string) => void;
   onSelectAdminChat: (id: string) => void;
+
+  // Clears the active conversation when switching to another section.
+  onCloseConversation?: () => void;
+
   conversations: ConversationWithDetails[];
   archivedConversations: ConversationWithDetails[];
   conversationsLoading: boolean;
@@ -70,6 +74,7 @@ export function Sidebar({
   selectedAdminChatId,
   onSelectConversation,
   onSelectAdminChat,
+  onCloseConversation,
   conversations,
   archivedConversations,
   conversationsLoading: convsLoading,
@@ -141,6 +146,19 @@ export function Sidebar({
 
   const [panel, setPanel] = useState<Panel>("chats");
   const [contactTab, setContactTab] = useState<ContactTab>("find");
+
+  /**
+   * Switch sections and close the currently open conversation.
+   * The Chats section is excluded so returning to Chats can show
+   * the conversation list without unnecessarily clearing selection.
+   */
+  const handlePanelChange = (nextPanel: Panel) => {
+    if (nextPanel !== "chats") {
+      onCloseConversation?.();
+    }
+
+    setPanel(nextPanel);
+  };
 
   // Global chat and people search.
   const [search, setSearch] = useState("");
@@ -833,9 +851,19 @@ export function Sidebar({
         </div>
       </div>
 
-      {/* DESKTOP ICON RAIL */}
-      <div className="relative z-10 hidden w-14 flex-shrink-0 flex-col items-center gap-1 bg-[#128C7E] py-3 transition-colors duration-200 dark:bg-gray-900 md:flex">
-        <div className="mb-3">
+      {/* DESKTOP NAVIGATION RAIL */}
+      <aside
+        className="
+          relative z-10 hidden h-full w-14 min-h-0
+          flex-shrink-0 flex-col items-center gap-1
+          bg-[#128C7E] py-3
+          transition-colors duration-200
+          dark:bg-gray-900
+          md:flex
+        "
+        aria-label="Main navigation"
+      >
+        <div className="mb-3 flex-shrink-0">
           <Avatar
             src={dbUser?.profile_picture}
             name={dbUser?.name ?? "U"}
@@ -846,7 +874,7 @@ export function Sidebar({
 
         <NavBtn
           active={panel === "chats"}
-          onClick={() => setPanel("chats")}
+          onClick={() => handlePanelChange("chats")}
           title={unreadChats ? `Chats (${unreadChats} unread)` : "Chats"}
         >
           <MessageCircle className="h-5 w-5" />
@@ -854,7 +882,7 @@ export function Sidebar({
 
         <NavBtn
           active={panel === "contacts"}
-          onClick={() => setPanel("contacts")}
+          onClick={() => handlePanelChange("contacts")}
           title="People"
         >
           <Users className="h-5 w-5" />
@@ -862,7 +890,7 @@ export function Sidebar({
 
         <NavBtn
           active={panel === "updates"}
-          onClick={() => setPanel("updates")}
+          onClick={() => handlePanelChange("updates")}
           title={unreadUpdates ? `Updates (${unreadUpdates} unread)` : "Updates"}
         >
           <BellRing className="h-5 w-5" />
@@ -874,7 +902,7 @@ export function Sidebar({
           )}
         </NavBtn>
 
-        <div className="flex-1" />
+        <div className="min-h-4 flex-1" />
 
         <NavBtn
           active={false}
@@ -890,7 +918,7 @@ export function Sidebar({
 
         <NavBtn
           active={panel === "settings"}
-          onClick={() => setPanel("settings")}
+          onClick={() => handlePanelChange("settings")}
           title="Settings"
         >
           <Settings className="h-5 w-5" />
@@ -899,10 +927,19 @@ export function Sidebar({
         <NavBtn active={false} onClick={signOut} title="Sign out">
           <LogOut className="h-5 w-5" />
         </NavBtn>
-      </div>
+      </aside>
 
       {/* PANEL CONTENT */}
-      <div className="relative z-10 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-gray-200 bg-white/85 transition-colors duration-200 dark:border-gray-800 dark:bg-gray-900/85 md:border-r">
+      <div
+        className="
+          relative z-10 flex h-full min-h-0 min-w-0
+          flex-1 flex-col overflow-hidden
+          border-gray-200 bg-white/85
+          transition-colors duration-200
+          dark:border-gray-800 dark:bg-gray-900/85
+          md:border-r
+        "
+      >
         {panel === "chats" && (
           <SidebarChats
             selectedConversationId={selectedConversationId}
@@ -1005,13 +1042,21 @@ export function Sidebar({
 
       {/* MOBILE NAVIGATION */}
       <nav
-        className="relative z-10 flex flex-shrink-0 border-t border-gray-200 bg-[#fbfefd]/90 px-1 pt-1 pb-[env(safe-area-inset-bottom)] backdrop-blur-sm dark:border-gray-800 dark:bg-gray-900/90 md:hidden"
+        className="
+          relative z-10 flex flex-shrink-0
+          border-t border-gray-200
+          bg-[#fbfefd]/90 px-1 pt-1
+          pb-[env(safe-area-inset-bottom)]
+          backdrop-blur-sm
+          dark:border-gray-800 dark:bg-gray-900/90
+          md:hidden
+        "
         aria-label="Main navigation"
       >
         <MobileTabBtn
           label="Chats"
           active={panel === "chats"}
-          onClick={() => setPanel("chats")}
+          onClick={() => handlePanelChange("chats")}
           icon={<MessageCircle className="h-5 w-5" />}
           badge={unreadChats}
         />
@@ -1019,14 +1064,14 @@ export function Sidebar({
         <MobileTabBtn
           label="People"
           active={panel === "contacts"}
-          onClick={() => setPanel("contacts")}
+          onClick={() => handlePanelChange("contacts")}
           icon={<Users className="h-5 w-5" />}
         />
 
         <MobileTabBtn
           label="Updates"
           active={panel === "updates"}
-          onClick={() => setPanel("updates")}
+          onClick={() => handlePanelChange("updates")}
           icon={<BellRing className="h-5 w-5" />}
           badge={unreadUpdates}
         />
@@ -1034,7 +1079,7 @@ export function Sidebar({
         <MobileTabBtn
           label="Settings"
           active={panel === "settings"}
-          onClick={() => setPanel("settings")}
+          onClick={() => handlePanelChange("settings")}
           icon={<Settings className="h-5 w-5" />}
         />
       </nav>
@@ -1101,7 +1146,9 @@ function NavBtn({
       type="button"
       onClick={onClick}
       title={title}
-      className={`relative flex h-9 w-9 items-center justify-center rounded-xl transition-colors ${
+      aria-label={title}
+      aria-current={active ? "page" : undefined}
+      className={`relative flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl transition-colors ${
         active
           ? "bg-white/20 text-white"
           : "text-white/60 hover:bg-white/10 hover:text-white"
