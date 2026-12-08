@@ -1,6 +1,7 @@
 
 import { useState, useRef, useEffect } from "react";
 import { createPortal } from "react-dom";
+import { useLocation } from "wouter";
 import {
   Search,
   MoreVertical,
@@ -15,6 +16,7 @@ import {
   Clock,
   FileText,
   Download,
+  Flag,
 } from "lucide-react";
 import { Avatar } from "./Avatar";
 import { useAuth } from "@/contexts/AuthContext";
@@ -43,6 +45,16 @@ interface ChatWindowProps {
   onBack?: () => void;
 }
 
+function getProfileUsername(profile: unknown): string | null {
+  if (!profile || typeof profile !== "object") return null;
+
+  const username = (profile as { username?: unknown }).username;
+
+  return typeof username === "string" && username.trim()
+    ? username.trim()
+    : null;
+}
+
 export function ChatWindow({
   conversationId,
   conversation,
@@ -51,6 +63,7 @@ export function ChatWindow({
 }: ChatWindowProps) {
   const { user } = useAuth();
   const { toast } = useToast();
+  const [, navigate] = useLocation();
 
   const {
     messages,
@@ -75,6 +88,10 @@ export function ChatWindow({
   const [uploading, setUploading] = useState(false);
   const [clearingChat, setClearingChat] = useState(false);
 
+  const [showReportDialog, setShowReportDialog] = useState(false);
+  const [reportReason, setReportReason] = useState("");
+  const [submittingReport, setSubmittingReport] = useState(false);
+
   const [hiddenMessageIds, setHiddenMessageIds] = useState<Set<string>>(
     () => new Set(),
   );
@@ -85,6 +102,7 @@ export function ChatWindow({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const chatSearchRef = useRef<HTMLInputElement>(null);
+  const chatMenuRef = useRef<HTMLDivElement>(null);
 
   const conv = conversation;
   const otherUser = conv?.other_user;
@@ -96,6 +114,21 @@ export function ChatWindow({
   const chatPic = conv?.is_group
     ? conv.group_photo
     : otherUser?.profile_picture;
+
+  const canReportUser = Boolean(
+    !conv?.is_group &&
+      otherUser?.id &&
+      otherUser.id !== user?.id,
+  );
+
+  const openPublicProfile = (profile: unknown) => {
+    const username = getProfileUsername(profile);
+
+    if (!username) return;
+
+    setShowMenu(false);
+    navigate(`/u/${encodeURIComponent(username)}`);
+  };
 
   const isOnline = (lastSeen?: string | null) => {
     if (!lastSeen) return false;
@@ -149,22 +182,61 @@ export function ChatWindow({
     setSendError(null);
     setSelectedFile(null);
     setInput("");
+    setShowReportDialog(false);
+    setReportReason("");
+    setSubmittingReport(false);
   }, [conversationId]);
+
+  useEffect(() => {
+    if (!showMenu) return;
+
+    const handleOutsideClick = (event: PointerEvent) => {
+      const target = event.target as Node;
+
+      if (!chatMenuRef.current?.contains(target)) {
+        setShowMenu(false);
+      }
+    };
+
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setShowMenu(false);
+      }
+    };
+
+    document.addEventListener("pointerdown", handleOutsideClick);
+    document.addEventListener("keydown", handleEscape);
+
+    return () => {
+      document.removeEventListener("pointerdown", handleOutsideClick);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, [showMenu]);
+
+  useEffect(() => {
+    if (!showReportDialog) return;
+
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !submittingReport) {
+        setShowReportDialog(false);
+      }
+    };
+
+    document.addEventListener("keydown", handleEscape);
+
+    return () => {
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, [showReportDialog, submittingReport]);
 
   const handleScroll = () => {
     const messagesPane = containerRef.current;
 
     if (!messagesPane) return;
 
-    const {
-      scrollTop,
-      scrollHeight,
-      clientHeight,
-    } = messagesPane;
+    const { scrollTop, scrollHeight, clientHeight } = messagesPane;
 
-    setShowScrollBtn(
-      scrollHeight - scrollTop - clientHeight > 200,
-    );
+    setShowScrollBtn(scrollHeight - scrollTop - clientHeight > 200);
   };
 
   const scrollToBottom = () => {
@@ -233,9 +305,7 @@ export function ChatWindow({
       }
     } catch (error) {
       setSendError(
-        error instanceof Error
-          ? error.message
-          : "Failed to send message.",
+        error instanceof Error ? error.message : "Failed to send message.",
       );
     } finally {
       setUploading(false);
@@ -265,6 +335,92 @@ export function ChatWindow({
     window.setTimeout(() => {
       chatSearchRef.current?.focus();
     }, 0);
+  };
+
+  const openReportDialog = () => {
+    setShowMenu(false);
+    setReportReason("");
+    setShowReportDialog(true);
+  };
+
+  const handleSubmitReport = async () => {
+    const reason = reportReason.trim();
+    const reportedUserId = otherUser?.id;
+
+    if (!reportedUserId || !canReportUser || submittingReport) return;
+
+    if (!reason) {
+      toast({
+        title: "Reason required",
+        description: "Please explain why you are reporting this user.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    if (reason.length > 2000) {
+      toast({
+        title: "Reason too long",
+        description: "Your explanation must be 2,000 characters or fewer.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    setSubmittingReport(true);
+
+    try {
+      const token = getMongoToken();
+
+      if (!token) {
+        throw new Error("Please sign in again to submit your report.");
+      }
+
+      const response = await fetch("/api/reports", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          reported_user_id: reportedUserId,
+          reason,
+        }),
+        cache: "no-store",
+      });
+
+      const result = await response.json().catch(() => null);
+
+      if (!response.ok) {
+        throw new Error(
+          typeof result?.error === "string"
+            ? result.error
+            : "Unable to submit your report right now.",
+        );
+      }
+
+      setShowReportDialog(false);
+      setReportReason("");
+
+      toast({
+        title: "Report submitted",
+        description:
+          typeof result?.message === "string"
+            ? result.message
+            : "Thank you. Your report has been submitted.",
+      });
+    } catch (error) {
+      toast({
+        title: "Could not submit report",
+        description:
+          error instanceof Error
+            ? error.message
+            : "Please try again.",
+        variant: "destructive",
+      });
+    } finally {
+      setSubmittingReport(false);
+    }
   };
 
   const handleFileSelected = (
@@ -456,6 +612,8 @@ export function ChatWindow({
     }))
     .filter((group) => group.messages.length > 0);
 
+  const otherUserHasProfile = Boolean(getProfileUsername(otherUser));
+
   return (
     <div
       ref={rootRef}
@@ -466,38 +624,52 @@ export function ChatWindow({
         w-full min-w-0 max-w-full
         flex-1 flex-col
         overflow-hidden overscroll-none
-        bg-[#efeae2] dark:bg-gray-950
+        bg-background
         [contain:layout_paint]
       "
     >
       {/* Chat header */}
-      <div className="chat-mobile-header relative z-10 flex min-h-16 w-full min-w-0 max-w-full flex-none items-center gap-2 overflow-hidden border-b border-gray-200 bg-[#f0f2f5] px-2 shadow-sm dark:border-gray-800 dark:bg-gray-900 sm:px-3">
+      <div className="chat-mobile-header relative z-30 flex min-h-16 w-full min-w-0 max-w-full flex-none items-center gap-2 overflow-visible border-b border-border bg-background px-2 shadow-sm sm:px-3">
         {onBack && (
           <button
             type="button"
             onClick={onBack}
             aria-label="Back to chats"
-            className="flex-shrink-0 rounded-full p-1.5 text-gray-600 transition-colors hover:bg-gray-200 dark:text-gray-300 dark:hover:bg-gray-800 md:hidden"
+            className="flex-shrink-0 rounded-full p-1.5 text-muted-foreground transition-colors hover:bg-muted md:hidden"
           >
             <ArrowLeft className="h-5 w-5" />
           </button>
         )}
 
-        <Avatar
-          src={chatPic}
-          name={chatName}
-          size="md"
-          online={
-            !conv?.is_group
-              ? otherUser?.last_seen
-                ? isOnline(otherUser.last_seen)
-                : undefined
-              : undefined
-          }
-        />
+        {otherUserHasProfile && !conv?.is_group ? (
+          <button
+            type="button"
+            onClick={() => openPublicProfile(otherUser)}
+            aria-label={`View ${chatName}'s profile`}
+            title={`View ${chatName}'s profile`}
+            className="flex-shrink-0 rounded-full focus:outline-none focus:ring-2 focus:ring-[#128C7E] focus:ring-offset-2 focus:ring-offset-background"
+          >
+            <Avatar
+              src={chatPic}
+              name={chatName}
+              size="md"
+              online={
+                otherUser?.last_seen
+                  ? isOnline(otherUser.last_seen)
+                  : undefined
+              }
+            />
+          </button>
+        ) : (
+          <Avatar
+            src={chatPic}
+            name={chatName}
+            size="md"
+          />
+        )}
 
         <div className="min-w-0 flex-1">
-          <h2 className="truncate text-sm font-semibold text-gray-900 dark:text-white">
+          <h2 className="truncate text-sm font-semibold text-foreground">
             {chatName}
           </h2>
 
@@ -505,7 +677,7 @@ export function ChatWindow({
             className={`truncate text-xs ${
               isOnline(otherUser?.last_seen) && !conv?.is_group
                 ? "text-[#128C7E]"
-                : "text-gray-500 dark:text-gray-400"
+                : "text-muted-foreground"
             }`}
           >
             {statusText}
@@ -517,50 +689,80 @@ export function ChatWindow({
             type="button"
             onClick={openChatSearch}
             aria-label="Search this chat"
-            className="rounded-full p-2 text-gray-500 transition-colors hover:bg-gray-200 dark:text-gray-400 dark:hover:bg-gray-800"
+            className="rounded-full p-2 text-muted-foreground transition-colors hover:bg-muted"
           >
             <Search className="h-5 w-5" />
           </button>
 
-          <div className="relative">
+          <div ref={chatMenuRef} className="relative flex-shrink-0">
             <button
               type="button"
               onClick={() => setShowMenu((value) => !value)}
               aria-label="Chat options"
               aria-expanded={showMenu}
-              className="rounded-full p-2 text-gray-500 transition-colors hover:bg-gray-200 dark:text-gray-400 dark:hover:bg-gray-800"
+              aria-haspopup="menu"
+              className="relative z-10 rounded-full p-2 text-muted-foreground transition-colors hover:bg-muted focus:outline-none focus:ring-2 focus:ring-[#128C7E]"
             >
               <MoreVertical className="h-5 w-5" />
             </button>
 
             {showMenu && (
-              <div className="absolute right-0 top-11 z-20 w-56 min-w-[13rem] overflow-hidden rounded-xl border border-gray-200 bg-white py-1 shadow-2xl dark:border-gray-700 dark:bg-gray-800">
+              <div
+                role="menu"
+                className="
+                  absolute right-0 top-full z-[100]
+                  mt-2 w-56 min-w-[13rem]
+                  overflow-hidden rounded-xl
+                  border border-border
+                  bg-popover py-1 shadow-2xl
+                  text-popover-foreground
+                "
+              >
                 <button
                   type="button"
+                  role="menuitem"
                   onClick={openChatSearch}
-                  className="w-full whitespace-nowrap px-4 py-3 text-left text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700"
+                  className="w-full whitespace-nowrap px-4 py-3 text-left text-sm transition-colors hover:bg-muted"
                 >
                   Search in chat
                 </button>
 
                 <button
                   type="button"
+                  role="menuitem"
                   onClick={() => {
                     setShowMenu(false);
                     scrollToBottom();
                   }}
-                  className="w-full whitespace-nowrap px-4 py-3 text-left text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700"
+                  className="w-full whitespace-nowrap px-4 py-3 text-left text-sm transition-colors hover:bg-muted"
                 >
                   Scroll to latest
                 </button>
 
-                <div className="my-1 border-t border-gray-100 dark:border-gray-700" />
+                {canReportUser && (
+                  <>
+                    <div className="my-1 border-t border-border" />
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={openReportDialog}
+                      className="flex w-full items-center gap-3 whitespace-nowrap px-4 py-3 text-left text-sm text-red-600 transition-colors hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/30"
+                    >
+                      <Flag className="h-4 w-4 flex-shrink-0" />
+                      Report user
+                    </button>
+                  </>
+                )}
+
+                <div className="my-1 border-t border-border" />
 
                 <button
                   type="button"
+                  role="menuitem"
                   onClick={() => void handleClearChat()}
                   disabled={clearingChat}
-                  className="w-full whitespace-nowrap px-4 py-3 text-left text-sm text-red-600 hover:bg-red-50 disabled:opacity-50 dark:text-red-400 dark:hover:bg-red-950/30"
+                  className="w-full whitespace-nowrap px-4 py-3 text-left text-sm text-red-600 transition-colors hover:bg-red-50 disabled:opacity-50 dark:text-red-400 dark:hover:bg-red-950/30"
                 >
                   {clearingChat ? "Clearing chat..." : "Clear chat"}
                 </button>
@@ -572,19 +774,19 @@ export function ChatWindow({
 
       {/* Chat search */}
       {showChatSearch && (
-        <div className="relative z-10 flex h-12 w-full min-w-0 max-w-full flex-none items-center gap-2 overflow-hidden border-b border-gray-200 bg-white px-3 dark:border-gray-800 dark:bg-gray-900">
-          <Search className="h-4 w-4 flex-shrink-0 text-gray-400" />
+        <div className="relative z-10 flex h-12 w-full min-w-0 max-w-full flex-none items-center gap-2 overflow-hidden border-b border-border bg-background px-3">
+          <Search className="h-4 w-4 flex-shrink-0 text-muted-foreground" />
 
           <input
             ref={chatSearchRef}
             value={chatSearch}
             onChange={(event) => setChatSearch(event.target.value)}
             placeholder="Search messages"
-            className="min-w-0 flex-1 bg-transparent text-sm text-gray-900 focus:outline-none dark:text-white"
+            className="min-w-0 flex-1 bg-transparent text-sm text-foreground focus:outline-none"
           />
 
           {chatSearch && (
-            <span className="flex-shrink-0 text-xs text-gray-400">
+            <span className="flex-shrink-0 text-xs text-muted-foreground">
               {visibleGroupedMessages.reduce(
                 (count, group) => count + group.messages.length,
                 0,
@@ -600,7 +802,7 @@ export function ChatWindow({
               setChatSearch("");
             }}
             aria-label="Close chat search"
-            className="flex-shrink-0 p-1 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
+            className="flex-shrink-0 p-1 text-muted-foreground hover:text-foreground"
           >
             <X className="h-4 w-4" />
           </button>
@@ -617,13 +819,9 @@ export function ChatWindow({
           flex-1 basis-0 flex-col
           overflow-x-hidden overflow-y-auto
           overscroll-contain
+          bg-background
           px-3 pb-4 pt-4 sm:px-4
         "
-        style={{
-          backgroundColor: "#efeae2",
-          backgroundImage:
-            'url("data:image/svg+xml,%3Csvg width=\'60\' height=\'60\' viewBox=\'0 0 60 60\' xmlns=\'http://www.w3.org/2000/svg\'%3E%3Cg fill=\'none\' fill-rule=\'evenodd\'%3E%3Cg fill=\'%23000000\' fill-opacity=\'0.03\'%3E%3Cpath d=\'M36 34v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zm0-30V0h-2v4h4v4h2V6h4V4h-4zM6 34v-4H4v4H0v2h4v4h2v-4h4v-2H6zM6 4V0H4v4H0v2h4v4h2V6h4V4H6z\'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E")',
-        }}
       >
         {loading && messages.length === 0 ? (
           <div className="flex min-h-40 flex-1 items-center justify-center">
@@ -635,7 +833,7 @@ export function ChatWindow({
               ({ date, messages: dayMessages }) => (
                 <div key={date} className="w-full min-w-0 max-w-full">
                   <div className="my-4 flex justify-center">
-                    <span className="rounded-full bg-white/80 px-3 py-1 text-xs text-gray-500 shadow-sm dark:bg-gray-800/80 dark:text-gray-400">
+                    <span className="rounded-full border border-border bg-card/90 px-3 py-1 text-xs text-muted-foreground shadow-sm">
                       {date}
                     </span>
                   </div>
@@ -674,6 +872,7 @@ export function ChatWindow({
                         onDeleteForEveryone={handleDeleteForEveryone}
                         onDeleteForMe={handleDeleteForMe}
                         onRetry={handleRetry}
+                        onOpenProfile={openPublicProfile}
                       />
                     );
                   })}
@@ -689,24 +888,24 @@ export function ChatWindow({
                   size="sm"
                 />
 
-                <div className="rounded-2xl rounded-bl-none bg-white px-4 py-3 shadow-sm dark:bg-gray-800">
+                <div className="rounded-2xl rounded-bl-none border border-border bg-card px-4 py-3 shadow-sm">
                   <div className="flex items-center gap-1">
                     <span
-                      className="h-2 w-2 animate-bounce rounded-full bg-gray-400"
+                      className="h-2 w-2 animate-bounce rounded-full bg-muted-foreground"
                       style={{ animationDelay: "0ms" }}
                     />
                     <span
-                      className="h-2 w-2 animate-bounce rounded-full bg-gray-400"
+                      className="h-2 w-2 animate-bounce rounded-full bg-muted-foreground"
                       style={{ animationDelay: "150ms" }}
                     />
                     <span
-                      className="h-2 w-2 animate-bounce rounded-full bg-gray-400"
+                      className="h-2 w-2 animate-bounce rounded-full bg-muted-foreground"
                       style={{ animationDelay: "300ms" }}
                     />
                   </div>
                 </div>
 
-                <span className="min-w-0 truncate text-xs text-gray-500">
+                <span className="min-w-0 truncate text-xs text-muted-foreground">
                   {typingUsers[0].name} is typing...
                 </span>
               </div>
@@ -714,7 +913,7 @@ export function ChatWindow({
 
             {normalizedChatSearch &&
               visibleGroupedMessages.length === 0 && (
-                <p className="py-8 text-center text-sm text-gray-500 dark:text-gray-400">
+                <p className="py-8 text-center text-sm text-muted-foreground">
                   No matching messages
                 </p>
               )}
@@ -728,7 +927,7 @@ export function ChatWindow({
           type="button"
           onClick={scrollToBottom}
           aria-label="Scroll to latest message"
-          className="absolute bottom-24 right-4 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-white text-gray-600 shadow-lg transition-colors hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700 sm:right-6"
+          className="absolute bottom-24 right-4 z-10 flex h-10 w-10 items-center justify-center rounded-full border border-border bg-card text-muted-foreground shadow-lg transition-colors hover:bg-muted sm:right-6"
         >
           <ChevronDown className="h-5 w-5" />
         </button>
@@ -746,13 +945,13 @@ export function ChatWindow({
 
       {/* Reply preview */}
       {replyTo && (
-        <div className="relative z-10 flex w-full min-w-0 flex-none items-center gap-3 overflow-hidden border-t border-gray-200 bg-white px-3 py-2 sm:px-4 dark:border-gray-800 dark:bg-gray-900">
-          <div className="min-w-0 flex-1 rounded-lg border-l-4 border-[#128C7E] bg-[#f0f2f5] px-3 py-2 dark:bg-gray-800">
+        <div className="relative z-10 flex w-full min-w-0 flex-none items-center gap-3 overflow-hidden border-t border-border bg-background px-3 py-2 sm:px-4">
+          <div className="min-w-0 flex-1 rounded-lg border-l-4 border-[#128C7E] bg-muted px-3 py-2">
             <p className="text-xs font-semibold text-[#128C7E]">
               {replyTo.sender?.name}
             </p>
 
-            <p className="truncate text-xs text-gray-600 dark:text-gray-400">
+            <p className="truncate text-xs text-muted-foreground">
               {replyTo.content ?? "Message"}
             </p>
           </div>
@@ -761,7 +960,7 @@ export function ChatWindow({
             type="button"
             onClick={() => setReplyTo(null)}
             aria-label="Cancel reply"
-            className="flex-shrink-0 p-1 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+            className="flex-shrink-0 p-1 text-muted-foreground hover:text-foreground"
           >
             <X className="h-4 w-4" />
           </button>
@@ -769,7 +968,7 @@ export function ChatWindow({
       )}
 
       {/* Message composer */}
-      <div className="relative z-10 flex w-full min-w-0 max-w-full flex-none items-end gap-1 overflow-hidden bg-[#f0f2f5] px-2 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] sm:gap-3 sm:px-4 dark:bg-gray-900">
+      <div className="relative z-10 flex w-full min-w-0 max-w-full flex-none items-end gap-1 overflow-hidden border-t border-border bg-background px-2 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] sm:gap-3 sm:px-4">
         <div className="flex flex-shrink-0 items-center gap-0.5 sm:gap-1">
           <input
             ref={fileInputRef}
@@ -791,7 +990,7 @@ export function ChatWindow({
             onClick={() => fileInputRef.current?.click()}
             aria-label="Attach a file"
             disabled={uploading}
-            className="rounded-full p-2 text-gray-500 transition-colors hover:bg-gray-200 disabled:opacity-50 dark:text-gray-400 dark:hover:bg-gray-800"
+            className="rounded-full p-2 text-muted-foreground transition-colors hover:bg-muted disabled:opacity-50"
           >
             <Paperclip className="h-5 w-5" />
           </button>
@@ -801,13 +1000,13 @@ export function ChatWindow({
             onClick={() => imageInputRef.current?.click()}
             aria-label="Attach an image"
             disabled={uploading}
-            className="rounded-full p-2 text-gray-500 transition-colors hover:bg-gray-200 disabled:opacity-50 dark:text-gray-400 dark:hover:bg-gray-800"
+            className="rounded-full p-2 text-muted-foreground transition-colors hover:bg-muted disabled:opacity-50"
           >
             <Image className="h-5 w-5" />
           </button>
         </div>
 
-        <div className="relative flex min-h-11 min-w-0 flex-1 items-end rounded-2xl bg-white shadow-sm dark:bg-gray-800">
+        <div className="relative flex min-h-11 min-w-0 flex-1 items-end rounded-2xl border border-border bg-card shadow-sm">
           {selectedFile && (
             <SelectedFilePreview
               file={selectedFile}
@@ -827,7 +1026,7 @@ export function ChatWindow({
             onBlur={stopTyping}
             placeholder="Type a message"
             rows={1}
-            className="max-h-32 min-h-11 min-w-0 flex-1 resize-none overflow-y-auto bg-transparent px-3 py-3 text-sm text-gray-900 placeholder-gray-400 focus:outline-none sm:px-4 dark:text-white"
+            className="max-h-32 min-h-11 min-w-0 flex-1 resize-none overflow-y-auto bg-transparent px-3 py-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none sm:px-4"
           />
         </div>
 
@@ -846,6 +1045,132 @@ export function ChatWindow({
           )}
         </button>
       </div>
+
+      {/* Report user dialog */}
+      {showReportDialog &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[20000] flex items-center justify-center overflow-y-auto bg-black/50 p-4 backdrop-blur-[2px]"
+            onMouseDown={(event) => {
+              if (
+                event.target === event.currentTarget &&
+                !submittingReport
+              ) {
+                setShowReportDialog(false);
+              }
+            }}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="report-user-title"
+              aria-describedby="report-user-description"
+              className="my-auto w-full max-w-md overflow-hidden rounded-2xl border border-border bg-background text-foreground shadow-2xl"
+              onMouseDown={(event) => event.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-4 border-b border-border px-5 py-4">
+                <div className="flex min-w-0 items-start gap-3">
+                  <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-red-500/10 text-red-600 dark:text-red-400">
+                    <Flag className="h-5 w-5" />
+                  </div>
+
+                  <div className="min-w-0">
+                    <h2
+                      id="report-user-title"
+                      className="text-base font-semibold"
+                    >
+                      Report {chatName}
+                    </h2>
+
+                    <p
+                      id="report-user-description"
+                      className="mt-1 text-xs leading-relaxed text-muted-foreground"
+                    >
+                      Tell us why you are reporting this user. Your
+                      explanation will be reviewed by the moderation team.
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowReportDialog(false)}
+                  disabled={submittingReport}
+                  aria-label="Close report dialog"
+                  className="flex-shrink-0 rounded-full p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              <div className="space-y-3 px-5 py-4">
+                <label
+                  htmlFor="report-reason"
+                  className="block text-sm font-medium"
+                >
+                  Reason for reporting
+                  <span className="ml-1 text-red-500">*</span>
+                </label>
+
+                <textarea
+                  id="report-reason"
+                  autoFocus
+                  value={reportReason}
+                  onChange={(event) =>
+                    setReportReason(event.target.value.slice(0, 2000))
+                  }
+                  placeholder="Explain what happened..."
+                  rows={5}
+                  maxLength={2000}
+                  disabled={submittingReport}
+                  className="w-full resize-y rounded-xl border border-input bg-background px-3 py-3 text-sm text-foreground placeholder:text-muted-foreground outline-none transition-shadow focus:border-[#128C7E] focus:ring-2 focus:ring-[#128C7E]/20 disabled:opacity-60"
+                />
+
+                <div className="flex items-center justify-between gap-3">
+                  <p className="text-xs text-muted-foreground">
+                    Please provide enough detail for us to review your report.
+                  </p>
+
+                  <span className="flex-shrink-0 text-xs tabular-nums text-muted-foreground">
+                    {reportReason.length}/2000
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex flex-col-reverse gap-2 border-t border-border bg-muted/30 px-5 py-4 sm:flex-row sm:justify-end">
+                <button
+                  type="button"
+                  onClick={() => setShowReportDialog(false)}
+                  disabled={submittingReport}
+                  className="inline-flex min-h-10 items-center justify-center rounded-lg border border-border bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleSubmitReport()}
+                  disabled={!reportReason.trim() || submittingReport}
+                  className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {submittingReport ? (
+                    <>
+                      <span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
+                      Submitting...
+                    </>
+                  ) : (
+                    <>
+                      <Flag className="h-4 w-4" />
+                      Submit report
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
@@ -872,7 +1197,7 @@ function SelectedFilePreview({
   }, [file]);
 
   return (
-    <div className="absolute bottom-full left-0 right-0 z-30 mb-2 flex min-w-0 items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs text-gray-700 shadow-lg dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200">
+    <div className="absolute bottom-full left-0 right-0 z-30 mb-2 flex min-w-0 items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs text-foreground shadow-lg">
       {previewUrl ? (
         <img
           src={previewUrl}
@@ -885,7 +1210,7 @@ function SelectedFilePreview({
 
       <div className="min-w-0 flex-1">
         <p className="truncate font-medium">{file.name}</p>
-        <p className="text-gray-400">
+        <p className="text-muted-foreground">
           {(file.size / (1024 * 1024)).toFixed(2)} MB
         </p>
       </div>
@@ -896,7 +1221,7 @@ function SelectedFilePreview({
         type="button"
         onClick={onRemove}
         aria-label="Remove selected file"
-        className="flex-shrink-0 p-0.5 text-gray-400 hover:text-red-500"
+        className="flex-shrink-0 p-0.5 text-muted-foreground hover:text-red-500"
       >
         <X className="h-4 w-4" />
       </button>
@@ -938,6 +1263,7 @@ interface BubbleProps {
   onDeleteForEveryone: (id: string) => void;
   onDeleteForMe: (id: string) => void;
   onRetry: (id: string) => void;
+  onOpenProfile: (profile: unknown) => void;
 }
 
 interface MenuPosition {
@@ -961,6 +1287,7 @@ function MessageBubble({
   onDeleteForEveryone,
   onDeleteForMe,
   onRetry,
+  onOpenProfile,
 }: BubbleProps) {
   const [actionMenuOpen, setActionMenuOpen] = useState(false);
   const [menuPosition, setMenuPosition] =
@@ -994,11 +1321,13 @@ function MessageBubble({
     const preferredWidth = 208;
 
     const availableWidth = Math.max(
-      160,
+      0,
       boundaryRect.width - edgePadding * 2,
     );
 
     const width = Math.min(preferredWidth, availableWidth);
+
+    if (width <= 0) return;
 
     const minLeft = boundaryRect.left + edgePadding;
     const maxLeft = boundaryRect.right - width - edgePadding;
@@ -1008,10 +1337,11 @@ function MessageBubble({
       Math.min(triggerRect.right - width, maxLeft),
     );
 
-    const estimatedHeight = menuRef.current?.offsetHeight ?? 112;
+    const estimatedHeight =
+      menuRef.current?.offsetHeight ?? (isMe ? 160 : 112);
 
     const availableHeight = Math.max(
-      80,
+      0,
       boundaryRect.height - edgePadding * 2,
     );
 
@@ -1023,12 +1353,17 @@ function MessageBubble({
     const fitsBelow =
       belowTop + estimatedHeight <= boundaryRect.bottom - edgePadding;
 
-    const top = fitsBelow
-      ? belowTop
-      : Math.max(
-          boundaryRect.top + edgePadding,
-          aboveTop,
-        );
+    let top = fitsBelow ? belowTop : aboveTop;
+
+    top = Math.max(
+      boundaryRect.top + edgePadding,
+      Math.min(
+        top,
+        boundaryRect.bottom -
+          edgePadding -
+          Math.min(estimatedHeight, maxHeight),
+      ),
+    );
 
     setMenuPosition({
       top,
@@ -1053,7 +1388,6 @@ function MessageBubble({
     const boundary = boundaryRef.current;
 
     window.addEventListener("resize", update);
-
     boundary?.addEventListener("scroll", update, true);
 
     const handlePointerDown = (event: PointerEvent) => {
@@ -1084,7 +1418,7 @@ function MessageBubble({
       document.removeEventListener("pointerdown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [actionMenuOpen, boundaryRef]);
+  }, [actionMenuOpen, boundaryRef, isMe]);
 
   useEffect(() => {
     return () => {
@@ -1176,7 +1510,7 @@ function MessageBubble({
   if (isSystem) {
     return (
       <div className="my-2 flex min-w-0 justify-center">
-        <span className="max-w-full rounded-full bg-[#d9fdd3] px-3 py-1 text-center text-xs text-gray-600 shadow-sm dark:bg-[#005c4b]/40 dark:text-gray-300">
+        <span className="max-w-full rounded-full border border-border bg-card px-3 py-1 text-center text-xs text-muted-foreground shadow-sm">
           {msg.content}
         </span>
       </div>
@@ -1185,11 +1519,12 @@ function MessageBubble({
 
   const bubbleClass = isMe
     ? "bg-[#dcf8c6] dark:bg-[#005c4b] rounded-2xl rounded-tr-none"
-    : "bg-white dark:bg-gray-800 rounded-2xl rounded-tl-none";
+    : "bg-card border border-border rounded-2xl rounded-tl-none";
 
   const isRead = msg.read_by && msg.read_by.length > 1;
 
   const active = isHovered || actionMenuOpen;
+  const senderHasProfile = Boolean(getProfileUsername(msg.sender));
 
   return (
     <div
@@ -1208,13 +1543,28 @@ function MessageBubble({
     >
       {!isMe && (
         <div className="w-8 flex-shrink-0">
-          {showAvatar && (
-            <Avatar
-              src={msg.sender?.profile_picture}
-              name={msg.sender?.name ?? "?"}
-              size="sm"
-            />
-          )}
+          {showAvatar &&
+            (senderHasProfile ? (
+              <button
+                type="button"
+                onClick={() => onOpenProfile(msg.sender)}
+                aria-label={`View ${msg.sender?.name ?? "user"}'s profile`}
+                title={`View ${msg.sender?.name ?? "user"}'s profile`}
+                className="block rounded-full focus:outline-none focus:ring-2 focus:ring-[#128C7E] focus:ring-offset-1"
+              >
+                <Avatar
+                  src={msg.sender?.profile_picture}
+                  name={msg.sender?.name ?? "?"}
+                  size="sm"
+                />
+              </button>
+            ) : (
+              <Avatar
+                src={msg.sender?.profile_picture}
+                name={msg.sender?.name ?? "?"}
+                size="sm"
+              />
+            ))}
         </div>
       )}
 
@@ -1234,23 +1584,26 @@ function MessageBubble({
         {!isDeleted && (
           <div
             className={`
-              absolute -top-3 right-2 z-10
-              transition-opacity duration-150
-              opacity-100
-              sm:opacity-0
-              sm:group-hover:opacity-100
-              sm:group-focus-within:opacity-100
-              ${active ? "sm:opacity-100" : ""}
+              pointer-events-none absolute -top-3 right-2 z-10
+              opacity-0 transition-opacity duration-150
+              group-hover:pointer-events-auto
+              group-hover:opacity-100
+              group-focus-within:pointer-events-auto
+              group-focus-within:opacity-100
+              ${active ? "pointer-events-auto opacity-100" : ""}
             `}
           >
             <button
               ref={triggerRef}
               type="button"
-              onClick={() => setActionMenuOpen((value) => !value)}
+              onClick={() => {
+                setActionMenuOpen((value) => !value);
+                onHover(msg.id);
+              }}
               aria-label="Message options"
               aria-haspopup="menu"
               aria-expanded={actionMenuOpen}
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-white text-gray-600 shadow-lg ring-1 ring-black/5 transition-colors hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-[#128C7E] dark:bg-gray-700 dark:text-gray-200 dark:ring-white/10 dark:hover:bg-gray-600"
+              className="flex h-8 w-8 items-center justify-center rounded-full border border-border bg-card text-muted-foreground shadow-lg transition-colors hover:bg-muted focus:outline-none focus:ring-2 focus:ring-[#128C7E]"
             >
               <ChevronDown className="h-4 w-4" />
             </button>
@@ -1260,6 +1613,7 @@ function MessageBubble({
         {actionMenuOpen &&
           !isDeleted &&
           menuPosition &&
+          typeof document !== "undefined" &&
           createPortal(
             <div
               ref={menuRef}
@@ -1275,18 +1629,15 @@ function MessageBubble({
               }}
               className="
                 overflow-y-auto overscroll-contain
-                rounded-xl border border-gray-200
-                bg-white py-1.5 shadow-2xl
-                ring-1 ring-black/5
-                dark:border-gray-700 dark:bg-gray-800
-                dark:ring-white/10
+                rounded-xl border border-border
+                bg-popover py-1.5 text-popover-foreground shadow-2xl
               "
             >
               <button
                 type="button"
                 role="menuitem"
                 onClick={handleReply}
-                className="flex min-h-11 w-full items-center gap-3 whitespace-nowrap px-4 py-3 text-left text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700"
+                className="flex min-h-11 w-full items-center gap-3 whitespace-nowrap px-4 py-3 text-left text-sm transition-colors hover:bg-muted"
               >
                 <Reply className="h-4 w-4 flex-shrink-0" />
                 <span>Reply</span>
@@ -1330,14 +1681,14 @@ function MessageBubble({
                 {msg.reply_to_message.sender?.name}
               </p>
 
-              <p className="break-words text-xs text-gray-600 dark:text-gray-300">
+              <p className="break-words text-xs text-muted-foreground">
                 {msg.reply_to_message.content ?? "Message"}
               </p>
             </div>
           )}
 
           {isDeleted ? (
-            <p className="text-sm italic text-gray-400">
+            <p className="text-sm italic text-muted-foreground">
               This message was deleted
             </p>
           ) : (
@@ -1366,7 +1717,7 @@ function MessageBubble({
                 )}
 
               {msg.content && (
-                <p className="break-words whitespace-pre-wrap text-sm text-gray-900 dark:text-white">
+                <p className="break-words whitespace-pre-wrap text-sm text-foreground">
                   {msg.content}
                 </p>
               )}
@@ -1374,19 +1725,19 @@ function MessageBubble({
           )}
 
           {msg.is_edited && !isDeleted && (
-            <span className="ml-1 text-[10px] text-gray-400">
+            <span className="ml-1 text-[10px] text-muted-foreground">
               (edited)
             </span>
           )}
 
           <div className="mt-1 flex items-center justify-end gap-0.5">
-            <span className="mr-0.5 text-[10px] text-gray-500 dark:text-gray-400">
+            <span className="mr-0.5 text-[10px] text-muted-foreground">
               {format(new Date(msg.created_at), "HH:mm")}
             </span>
 
             {isMe &&
               (msg._uploading || msg._optimistic ? (
-                <Clock className="h-3 w-3 text-gray-400" />
+                <Clock className="h-3 w-3 text-muted-foreground" />
               ) : isRead ? (
                 <DoubleTick blue />
               ) : !isGroup && !recipientOnline ? (
@@ -1480,7 +1831,7 @@ function MessageMedia({
 
   if (loading) {
     return (
-      <div className="mb-2 flex h-28 w-48 max-w-full items-center justify-center rounded-lg bg-black/5 dark:bg-white/10">
+      <div className="mb-2 flex h-28 w-48 max-w-full items-center justify-center rounded-lg bg-muted">
         <div className="h-6 w-6 animate-spin rounded-full border-2 border-[#128C7E] border-t-transparent" />
       </div>
     );
@@ -1488,7 +1839,7 @@ function MessageMedia({
 
   if (error || (!mediaUrl && !uploadError)) {
     return (
-      <div className="mb-2 flex min-w-0 items-center gap-2 text-xs text-gray-500">
+      <div className="mb-2 flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
         <FileText className="h-4 w-4 flex-shrink-0" />
         Attachment unavailable
       </div>
@@ -1550,22 +1901,22 @@ function MessageMedia({
             download={mediaName ?? "attachment"}
             target="_blank"
             rel="noopener noreferrer"
-            className="flex min-w-0 max-w-full items-center gap-3 rounded-lg bg-black/5 p-3 transition-colors hover:bg-black/10 dark:bg-white/10 dark:hover:bg-white/15"
+            className="flex min-w-0 max-w-full items-center gap-3 rounded-lg bg-muted p-3 transition-colors hover:bg-muted/80"
           >
             <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg bg-[#128C7E]/15 text-[#128C7E]">
               <FileText className="h-5 w-5" />
             </div>
 
-            <span className="min-w-0 flex-1 truncate text-xs font-medium text-gray-700 dark:text-gray-200">
+            <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
               {mediaName ?? "Attachment"}
             </span>
 
-            <Download className="h-4 w-4 flex-shrink-0 text-gray-500" />
+            <Download className="h-4 w-4 flex-shrink-0 text-muted-foreground" />
           </a>
         )}
 
       {uploading && (
-        <div className="mt-2 flex items-center gap-2 text-[11px] text-gray-500 dark:text-gray-300">
+        <div className="mt-2 flex items-center gap-2 text-[11px] text-muted-foreground">
           <span className="h-3 w-3 animate-spin rounded-full border-2 border-[#128C7E] border-t-transparent" />
           Uploading attachment...
         </div>

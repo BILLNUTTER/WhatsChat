@@ -201,6 +201,186 @@ export const GetAdminAuditLogsResponse = zod.object({
 
 
 /**
+ * Submit a report against another user. The reporter is identified from the authenticated session. A written explanation is required.
+ * @summary Report another user
+ */
+
+export const createUserReportBodyReasonMax = 2000;
+
+
+
+export const CreateUserReportBody = zod.object({
+  "reported_user_id": zod.string().min(1).describe('ID of the user being reported.'),
+  "reason": zod.string().min(1).max(createUserReportBodyReasonMax).describe('Required explanation for the report.')
+})
+
+
+/**
+ * Returns paginated reports, newest first. Administrators can filter by report status.
+ * @summary List user reports
+ */
+export const getAdminReportsQueryPageDefault = 1;
+
+export const getAdminReportsQueryLimitDefault = 20;
+export const getAdminReportsQueryLimitMax = 100;
+
+
+
+export const GetAdminReportsQueryParams = zod.object({
+  "page": zod.coerce.number().min(1).default(getAdminReportsQueryPageDefault).describe('Page number, starting at 1.'),
+  "limit": zod.coerce.number().min(1).max(getAdminReportsQueryLimitMax).default(getAdminReportsQueryLimitDefault).describe('Number of reports per page. Maximum is 100.'),
+  "status": zod.enum(['pending', 'reviewing', 'resolved', 'dismissed']).optional().describe('Filter reports by review status.')
+})
+
+
+export const getAdminReportsResponsePaginationLimitMax = 100;
+
+export const getAdminReportsResponsePaginationTotalMin = 0;
+
+export const getAdminReportsResponsePaginationTotalPagesMin = 0;
+
+
+
+export const GetAdminReportsResponse = zod.object({
+  "items": zod.array(zod.object({
+  "id": zod.string(),
+  "reporter": zod.union([zod.object({
+  "id": zod.string(),
+  "name": zod.string().nullable(),
+  "username": zod.string().nullable(),
+  "profile_picture": zod.string().nullable()
+}),zod.null()]),
+  "reported_user": zod.union([zod.object({
+  "id": zod.string(),
+  "name": zod.string().nullable(),
+  "username": zod.string().nullable(),
+  "profile_picture": zod.string().nullable()
+}).and(zod.object({
+  "account_status": zod.enum(['active', 'suspended', 'banned']).describe('Current account access status.')
+})),zod.null()]),
+  "reason": zod.string(),
+  "status": zod.enum(['pending', 'reviewing', 'resolved', 'dismissed']).describe('Current administrator review status of a report.'),
+  "admin_note": zod.string().nullable(),
+  "reviewed_by": zod.string().nullable(),
+  "reviewed_at": zod.coerce.date().nullable(),
+  "created_at": zod.coerce.date(),
+  "updated_at": zod.coerce.date()
+})),
+  "pagination": zod.object({
+  "page": zod.number().min(1),
+  "limit": zod.number().min(1).max(getAdminReportsResponsePaginationLimitMax),
+  "total": zod.number().min(getAdminReportsResponsePaginationTotalMin),
+  "total_pages": zod.number().min(getAdminReportsResponsePaginationTotalPagesMin)
+})
+})
+
+
+/**
+ * Returns the report, reporter and reported-user profiles, recent messages in shared conversations, and active statuses belonging to the reported user. Administrator access only.
+ * @summary View a report and its related evidence
+ */
+export const GetAdminReportParams = zod.object({
+  "id": zod.coerce.string().describe('Report ID')
+})
+
+export const GetAdminReportResponse = zod.object({
+  "report": zod.object({
+  "id": zod.string(),
+  "reporter_id": zod.string(),
+  "reported_user_id": zod.string(),
+  "reason": zod.string(),
+  "status": zod.enum(['pending', 'reviewing', 'resolved', 'dismissed']).describe('Current administrator review status of a report.'),
+  "admin_note": zod.string().nullable(),
+  "reviewed_by": zod.string().nullable(),
+  "reviewed_at": zod.coerce.date().nullable(),
+  "created_at": zod.coerce.date(),
+  "updated_at": zod.coerce.date()
+}),
+  "reporter": zod.union([zod.object({
+  "id": zod.string(),
+  "name": zod.string().nullable(),
+  "username": zod.string().nullable(),
+  "profile_picture": zod.string().nullable(),
+  "email": zod.string().nullable(),
+  "phone": zod.string().nullable(),
+  "account_status": zod.enum(['active', 'suspended', 'banned']).describe('Current account access status.'),
+  "created_at": zod.coerce.date().nullable(),
+  "last_seen": zod.coerce.date().nullable(),
+  "bio": zod.string().nullish()
+}),zod.null()]),
+  "reported_user": zod.union([zod.object({
+  "id": zod.string(),
+  "name": zod.string().nullable(),
+  "username": zod.string().nullable(),
+  "profile_picture": zod.string().nullable(),
+  "email": zod.string().nullable(),
+  "phone": zod.string().nullable(),
+  "account_status": zod.enum(['active', 'suspended', 'banned']).describe('Current account access status.'),
+  "created_at": zod.coerce.date().nullable(),
+  "last_seen": zod.coerce.date().nullable(),
+  "bio": zod.string().nullish()
+}),zod.null()]),
+  "conversations": zod.array(zod.object({
+  "id": zod.string(),
+  "is_group": zod.boolean(),
+  "group_name": zod.string().nullable()
+})),
+  "recent_messages": zod.array(zod.object({
+  "id": zod.string().nullable(),
+  "conversation_id": zod.string().nullable(),
+  "sender_id": zod.string().nullable(),
+  "sender_name": zod.string(),
+  "content": zod.string().nullable(),
+  "is_system": zod.boolean(),
+  "is_edited": zod.boolean(),
+  "media_type": zod.string().nullable(),
+  "media_name": zod.string().nullable(),
+  "created_at": zod.coerce.date().nullable(),
+  "expires_at": zod.coerce.date().nullable()
+})),
+  "recent_statuses": zod.array(zod.object({
+  "id": zod.string().nullable(),
+  "user_id": zod.string().nullable(),
+  "type": zod.union([zod.literal('text'),zod.literal('image'),zod.literal('audio'),zod.literal(null)]).nullable(),
+  "text": zod.string().nullable(),
+  "media_id": zod.string().nullable(),
+  "created_at": zod.coerce.date().nullable(),
+  "expires_at": zod.coerce.date().nullable()
+}))
+})
+
+
+/**
+ * Change a report's review status and optionally add or update an administrator note.
+ * @summary Update a report review
+ */
+export const UpdateAdminReportParams = zod.object({
+  "id": zod.coerce.string().describe('Report ID')
+})
+
+export const updateAdminReportBodyAdminNoteMax = 2000;
+
+
+
+export const UpdateAdminReportBody = zod.object({
+  "status": zod.enum(['pending', 'reviewing', 'resolved', 'dismissed']).describe('Current administrator review status of a report.'),
+  "admin_note": zod.string().max(updateAdminReportBodyAdminNoteMax).optional().describe('Optional internal administrator review note. Send an empty string to clear the note.')
+})
+
+export const UpdateAdminReportResponse = zod.object({
+  "message": zod.string(),
+  "report": zod.object({
+  "id": zod.string(),
+  "status": zod.enum(['pending', 'reviewing', 'resolved', 'dismissed']).describe('Current administrator review status of a report.'),
+  "admin_note": zod.string().nullable(),
+  "reviewed_by": zod.string(),
+  "reviewed_at": zod.coerce.date(),
+  "updated_at": zod.coerce.date()
+})
+})
+
+
+/**
  * @summary Send a one-way update or warning to all users or one user
  */
 

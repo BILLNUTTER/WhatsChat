@@ -156,6 +156,209 @@ export interface AdminAuditLogsResponse {
   pagination: AdminAuditLogsPagination;
 }
 
+/**
+ * Current administrator review status of a report.
+ */
+export type UserReportStatus = typeof UserReportStatus[keyof typeof UserReportStatus];
+
+
+export const UserReportStatus = {
+  pending: 'pending',
+  reviewing: 'reviewing',
+  resolved: 'resolved',
+  dismissed: 'dismissed',
+} as const;
+
+export interface UserReportCreateInput {
+  /**
+     * ID of the user being reported.
+     * @minLength 1
+     */
+  reported_user_id: string;
+  /**
+     * Required explanation for the report.
+     * @minLength 1
+     * @maxLength 2000
+     */
+  reason: string;
+}
+
+export type UserReportCreateResultReport = {
+  id: string;
+  reported_user_id: string;
+  reason: string;
+  status: UserReportStatus;
+  created_at: string;
+};
+
+export interface UserReportCreateResult {
+  message: string;
+  report: UserReportCreateResultReport;
+}
+
+export interface ReportUserSummary {
+  id: string;
+  /** @nullable */
+  name: string | null;
+  /** @nullable */
+  username: string | null;
+  /** @nullable */
+  profile_picture: string | null;
+}
+
+export type ReportedUserSummary = ReportUserSummary & {
+  account_status: AccountStatus;
+};
+
+export interface AdminReportListItem {
+  id: string;
+  reporter: ReportUserSummary | null;
+  reported_user: ReportedUserSummary | null;
+  reason: string;
+  status: UserReportStatus;
+  /** @nullable */
+  admin_note: string | null;
+  /** @nullable */
+  reviewed_by: string | null;
+  /** @nullable */
+  reviewed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AdminReportsResponse {
+  items: AdminReportListItem[];
+  pagination: AdminAuditLogsPagination;
+}
+
+export interface AdminReportUpdateInput {
+  status: UserReportStatus;
+  /**
+     * Optional internal administrator review note. Send an empty string to clear the note.
+     * @maxLength 2000
+     */
+  admin_note?: string;
+}
+
+export type AdminReportUpdateResultReport = {
+  id: string;
+  status: UserReportStatus;
+  /** @nullable */
+  admin_note: string | null;
+  reviewed_by: string;
+  reviewed_at: string;
+  updated_at: string;
+};
+
+export interface AdminReportUpdateResult {
+  message: string;
+  report: AdminReportUpdateResultReport;
+}
+
+export type AdminReportDetailReport = {
+  id: string;
+  reporter_id: string;
+  reported_user_id: string;
+  reason: string;
+  status: UserReportStatus;
+  /** @nullable */
+  admin_note: string | null;
+  /** @nullable */
+  reviewed_by: string | null;
+  /** @nullable */
+  reviewed_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export interface AdminReportUserProfile {
+  id: string;
+  /** @nullable */
+  name: string | null;
+  /** @nullable */
+  username: string | null;
+  /** @nullable */
+  profile_picture: string | null;
+  /** @nullable */
+  email: string | null;
+  /** @nullable */
+  phone: string | null;
+  account_status: AccountStatus;
+  /** @nullable */
+  created_at: string | null;
+  /** @nullable */
+  last_seen: string | null;
+  /** @nullable */
+  bio?: string | null;
+}
+
+export interface ReportConversationEvidence {
+  id: string;
+  is_group: boolean;
+  /** @nullable */
+  group_name: string | null;
+}
+
+export interface ReportMessageEvidence {
+  /** @nullable */
+  id: string | null;
+  /** @nullable */
+  conversation_id: string | null;
+  /** @nullable */
+  sender_id: string | null;
+  sender_name: string;
+  /** @nullable */
+  content: string | null;
+  is_system: boolean;
+  is_edited: boolean;
+  /** @nullable */
+  media_type: string | null;
+  /** @nullable */
+  media_name: string | null;
+  /** @nullable */
+  created_at: string | null;
+  /** @nullable */
+  expires_at: string | null;
+}
+
+/**
+ * @nullable
+ */
+export type ReportStatusEvidenceType = typeof ReportStatusEvidenceType[keyof typeof ReportStatusEvidenceType] | null;
+
+
+export const ReportStatusEvidenceType = {
+  text: 'text',
+  image: 'image',
+  audio: 'audio',
+} as const;
+
+export interface ReportStatusEvidence {
+  /** @nullable */
+  id: string | null;
+  /** @nullable */
+  user_id: string | null;
+  /** @nullable */
+  type: ReportStatusEvidenceType;
+  /** @nullable */
+  text: string | null;
+  /** @nullable */
+  media_id: string | null;
+  /** @nullable */
+  created_at: string | null;
+  /** @nullable */
+  expires_at: string | null;
+}
+
+export interface AdminReportDetail {
+  report: AdminReportDetailReport;
+  reporter: AdminReportUserProfile | null;
+  reported_user: AdminReportUserProfile | null;
+  conversations: ReportConversationEvidence[];
+  recent_messages: ReportMessageEvidence[];
+  recent_statuses: ReportStatusEvidence[];
+}
+
 export type AdminNotificationInputAudience = typeof AdminNotificationInputAudience[keyof typeof AdminNotificationInputAudience];
 
 
@@ -552,5 +755,23 @@ action?: string;
  * @maxLength 200
  */
 target_user_id?: string;
+};
+
+export type GetAdminReportsParams = {
+/**
+ * Page number, starting at 1.
+ * @minimum 1
+ */
+page?: number;
+/**
+ * Number of reports per page. Maximum is 100.
+ * @minimum 1
+ * @maximum 100
+ */
+limit?: number;
+/**
+ * Filter reports by review status.
+ */
+status?: UserReportStatus;
 };
 

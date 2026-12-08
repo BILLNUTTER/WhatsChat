@@ -6,6 +6,7 @@ import authRouter from "./auth";
 import adminRouter from "./admin";
 import adminChatsRouter from "./admin-chats";
 import notificationsRouter from "./notifications";
+import reportsRouter from "./reports";
 import peopleRouter from "./people";
 import mediaRouter from "./media";
 import statusesRouter from "./statuses";
@@ -27,6 +28,11 @@ router.use(adminChatsRouter);
 // Mount it before chatRouter so admin notification replies
 // can authenticate using the admin token.
 router.use(notificationsRouter);
+
+// Reports contains user submission and admin review endpoints.
+// Mount it before chatRouter so admin-token requests are not
+// intercepted by normal user authentication.
+router.use(reportsRouter);
 
 // Normal application routes
 router.use(chatRouter);

@@ -17,6 +17,7 @@ import {
   ChevronRight,
   ClipboardList,
   Clock3,
+  Flag,
   Mail,
   MessageCircle,
   Phone,
@@ -47,6 +48,7 @@ export type AdminSection =
   | "overview"
   | "users"
   | "moderation"
+  | "reports"
   | "notifications"
   | "messages"
   | "administrators"
@@ -107,7 +109,15 @@ export function AdminOverview({
         </button>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <OverviewActionCard
+          icon={Flag}
+          label="User reports"
+          description="Review reports, reported accounts and available evidence"
+          action="Review reports"
+          onClick={() => onNavigate("reports")}
+        />
+
         <OverviewActionCard
           icon={BellRing}
           label="Notifications"
@@ -199,6 +209,13 @@ export function AdminOverview({
           </div>
 
           <div className="mt-5 space-y-2">
+            <QuickLink
+              icon={Flag}
+              label="User reports"
+              description="Review reports and evidence"
+              onClick={() => onNavigate("reports")}
+            />
+
             <QuickLink
               icon={MessageCircle}
               label="Notification replies"

@@ -22,6 +22,7 @@ import type {
 } from "@workspace/api-client-react";
 import { useToast } from "@/hooks/use-toast";
 import { AdminUserManagement } from "./AdminUserManagement";
+import AdminReports from "./AdminReports";
 import {
   AdminOverview,
   AdminModeration,
@@ -40,6 +41,7 @@ import {
   ChevronDown,
   ClipboardList,
   Command,
+  Flag,
   LayoutDashboard,
   LockKeyhole,
   LogOut,
@@ -102,9 +104,15 @@ const navigation: {
     icon: Users,
   },
   {
+    id: "reports",
+    label: "User Reports",
+    description: "Review reports and evidence",
+    icon: Flag,
+  },
+  {
     id: "moderation",
-    label: "Reports & Moderation",
-    description: "Account safety and actions",
+    label: "Account Moderation",
+    description: "Review and manage accounts",
     icon: ShieldAlert,
   },
   {
@@ -947,6 +955,16 @@ export default function AdminPage() {
                 error={usersQuery.isError}
                 onRetry={() => usersQuery.refetch()}
                 onSelect={openUserProfile}
+              />
+            )}
+
+            {activeSection === "reports" && (
+              <AdminReports
+                onUpdated={() => {
+                  queryClient.invalidateQueries({
+                    queryKey: getGetAdminAuditLogsQueryKey(),
+                  });
+                }}
               />
             )}
 

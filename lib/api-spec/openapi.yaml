@@ -23,6 +23,8 @@ tags:
     description: Conversation data
   - name: statuses
     description: User status updates
+  - name: reports
+    description: User reports and administrator review
 paths:
   /healthz:
     get:
@@ -255,6 +257,148 @@ paths:
           description: Invalid administrator session
         "503":
           description: Audit logs are unavailable
+
+  /reports:
+    post:
+      operationId: createUserReport
+      tags: [reports]
+      summary: Report another user
+      description: Submit a report against another user. The reporter is identified from the authenticated session. A written explanation is required.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UserReportCreateInput"
+      responses:
+        "201":
+          description: Report submitted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserReportCreateResult"
+        "400":
+          description: Missing user, missing explanation, or invalid report
+        "401":
+          description: Invalid session
+        "404":
+          description: Reported user not found
+        "503":
+          description: Report submission is unavailable
+
+  /admin/reports:
+    get:
+      operationId: getAdminReports
+      tags: [reports]
+      summary: List user reports
+      description: Returns paginated reports, newest first. Administrators can filter by report status.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: page
+          in: query
+          required: false
+          description: Page number, starting at 1.
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          required: false
+          description: Number of reports per page. Maximum is 100.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: status
+          in: query
+          required: false
+          description: Filter reports by review status.
+          schema:
+            $ref: "#/components/schemas/UserReportStatus"
+      responses:
+        "200":
+          description: Paginated user reports
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminReportsResponse"
+        "400":
+          description: Invalid report status
+        "401":
+          description: Invalid administrator session
+        "503":
+          description: Reports are unavailable
+
+  /admin/reports/{id}:
+    get:
+      operationId: getAdminReport
+      tags: [reports]
+      summary: View a report and its related evidence
+      description: Returns the report, reporter and reported-user profiles, recent messages in shared conversations, and active statuses belonging to the reported user. Administrator access only.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Report ID
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Report details and available evidence
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminReportDetail"
+        "400":
+          description: Invalid report ID
+        "401":
+          description: Invalid administrator session
+        "404":
+          description: Report not found
+        "503":
+          description: Report details are unavailable
+    patch:
+      operationId: updateAdminReport
+      tags: [reports]
+      summary: Update a report review
+      description: Change a report's review status and optionally add or update an administrator note.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Report ID
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminReportUpdateInput"
+      responses:
+        "200":
+          description: Report updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminReportUpdateResult"
+        "400":
+          description: Invalid report status or review note
+        "401":
+          description: Invalid administrator session
+        "404":
+          description: Report not found
+        "503":
+          description: Report update is unavailable
 
   /admin/notifications:
     post:
@@ -1130,6 +1274,350 @@ components:
             $ref: "#/components/schemas/AdminAuditLog"
         pagination:
           $ref: "#/components/schemas/AdminAuditLogsPagination"
+
+    UserReportStatus:
+      type: string
+      enum: [pending, reviewing, resolved, dismissed]
+      description: Current administrator review status of a report.
+
+    UserReportCreateInput:
+      type: object
+      additionalProperties: false
+      required: [reported_user_id, reason]
+      properties:
+        reported_user_id:
+          type: string
+          minLength: 1
+          description: ID of the user being reported.
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 2000
+          description: Required explanation for the report.
+
+    UserReportCreateResult:
+      type: object
+      required: [message, report]
+      properties:
+        message:
+          type: string
+        report:
+          type: object
+          required: [id, reported_user_id, reason, status, created_at]
+          properties:
+            id:
+              type: string
+            reported_user_id:
+              type: string
+            reason:
+              type: string
+            status:
+              $ref: "#/components/schemas/UserReportStatus"
+            created_at:
+              type: string
+              format: date-time
+
+    ReportUserSummary:
+      type: object
+      required: [id, name, username, profile_picture]
+      properties:
+        id:
+          type: string
+        name:
+          type: ["string", "null"]
+        username:
+          type: ["string", "null"]
+        profile_picture:
+          type: ["string", "null"]
+
+    ReportedUserSummary:
+      allOf:
+        - $ref: "#/components/schemas/ReportUserSummary"
+        - type: object
+          required: [account_status]
+          properties:
+            account_status:
+              $ref: "#/components/schemas/AccountStatus"
+
+    AdminReportListItem:
+      type: object
+      required:
+        - id
+        - reporter
+        - reported_user
+        - reason
+        - status
+        - admin_note
+        - reviewed_by
+        - reviewed_at
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+        reporter:
+          oneOf:
+            - $ref: "#/components/schemas/ReportUserSummary"
+            - type: "null"
+        reported_user:
+          oneOf:
+            - $ref: "#/components/schemas/ReportedUserSummary"
+            - type: "null"
+        reason:
+          type: string
+        status:
+          $ref: "#/components/schemas/UserReportStatus"
+        admin_note:
+          type: ["string", "null"]
+        reviewed_by:
+          type: ["string", "null"]
+        reviewed_at:
+          type: ["string", "null"]
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    AdminReportsResponse:
+      type: object
+      required: [items, pagination]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AdminReportListItem"
+        pagination:
+          $ref: "#/components/schemas/AdminAuditLogsPagination"
+
+    AdminReportUpdateInput:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          $ref: "#/components/schemas/UserReportStatus"
+        admin_note:
+          type: string
+          maxLength: 2000
+          description: Optional internal administrator review note. Send an empty string to clear the note.
+
+    AdminReportUpdateResult:
+      type: object
+      required: [message, report]
+      properties:
+        message:
+          type: string
+        report:
+          type: object
+          required:
+            - id
+            - status
+            - admin_note
+            - reviewed_by
+            - reviewed_at
+            - updated_at
+          properties:
+            id:
+              type: string
+            status:
+              $ref: "#/components/schemas/UserReportStatus"
+            admin_note:
+              type: ["string", "null"]
+            reviewed_by:
+              type: string
+            reviewed_at:
+              type: string
+              format: date-time
+            updated_at:
+              type: string
+              format: date-time
+
+    AdminReportDetail:
+      type: object
+      required:
+        - report
+        - reporter
+        - reported_user
+        - conversations
+        - recent_messages
+        - recent_statuses
+      properties:
+        report:
+          type: object
+          required:
+            - id
+            - reporter_id
+            - reported_user_id
+            - reason
+            - status
+            - admin_note
+            - reviewed_by
+            - reviewed_at
+            - created_at
+            - updated_at
+          properties:
+            id:
+              type: string
+            reporter_id:
+              type: string
+            reported_user_id:
+              type: string
+            reason:
+              type: string
+            status:
+              $ref: "#/components/schemas/UserReportStatus"
+            admin_note:
+              type: ["string", "null"]
+            reviewed_by:
+              type: ["string", "null"]
+            reviewed_at:
+              type: ["string", "null"]
+              format: date-time
+            created_at:
+              type: string
+              format: date-time
+            updated_at:
+              type: string
+              format: date-time
+        reporter:
+          oneOf:
+            - $ref: "#/components/schemas/AdminReportUserProfile"
+            - type: "null"
+        reported_user:
+          oneOf:
+            - $ref: "#/components/schemas/AdminReportUserProfile"
+            - type: "null"
+        conversations:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReportConversationEvidence"
+        recent_messages:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReportMessageEvidence"
+        recent_statuses:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReportStatusEvidence"
+
+    AdminReportUserProfile:
+      type: object
+      required:
+        - id
+        - name
+        - username
+        - profile_picture
+        - email
+        - phone
+        - account_status
+        - created_at
+        - last_seen
+      properties:
+        id:
+          type: string
+        name:
+          type: ["string", "null"]
+        username:
+          type: ["string", "null"]
+        profile_picture:
+          type: ["string", "null"]
+        email:
+          type: ["string", "null"]
+        phone:
+          type: ["string", "null"]
+        account_status:
+          $ref: "#/components/schemas/AccountStatus"
+        created_at:
+          type: ["string", "null"]
+          format: date-time
+        last_seen:
+          type: ["string", "null"]
+          format: date-time
+        bio:
+          type: ["string", "null"]
+
+    ReportConversationEvidence:
+      type: object
+      required: [id, is_group, group_name]
+      properties:
+        id:
+          type: string
+        is_group:
+          type: boolean
+        group_name:
+          type: ["string", "null"]
+
+    ReportMessageEvidence:
+      type: object
+      required:
+        - id
+        - conversation_id
+        - sender_id
+        - sender_name
+        - content
+        - is_system
+        - is_edited
+        - media_type
+        - media_name
+        - created_at
+        - expires_at
+      properties:
+        id:
+          type: ["string", "null"]
+        conversation_id:
+          type: ["string", "null"]
+        sender_id:
+          type: ["string", "null"]
+        sender_name:
+          type: string
+        content:
+          type: ["string", "null"]
+        is_system:
+          type: boolean
+        is_edited:
+          type: boolean
+        media_type:
+          type: ["string", "null"]
+        media_name:
+          type: ["string", "null"]
+        created_at:
+          type: ["string", "null"]
+          format: date-time
+        expires_at:
+          type: ["string", "null"]
+          format: date-time
+
+    ReportStatusEvidence:
+      type: object
+      required:
+        - id
+        - user_id
+        - type
+        - text
+        - media_id
+        - created_at
+        - expires_at
+      properties:
+        id:
+          type: ["string", "null"]
+        user_id:
+          type: ["string", "null"]
+        type:
+          type: ["string", "null"]
+          enum: [text, image, audio, null]
+        text:
+          type: ["string", "null"]
+        media_id:
+          type: ["string", "null"]
+        created_at:
+          type: ["string", "null"]
+          format: date-time
+        expires_at:
+          type: ["string", "null"]
+          format: date-time
 
     AdminNotificationInput:
       type: object
