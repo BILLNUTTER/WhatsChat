@@ -20,6 +20,9 @@ import type {
 } from '@tanstack/react-query';
 
 import type {
+  AdminAccountStatusUpdateInput,
+  AdminAccountStatusUpdateResult,
+  AdminAuditLogsResponse,
   AdminChatInput,
   AdminChatMessage,
   AdminChatMessageInput,
@@ -32,7 +35,10 @@ import type {
   AdminSendResult,
   AdminSession,
   AdminUser,
+  AdminUserDetail,
   FriendRequestResult,
+  GetAdminAuditLogsParams,
+  GetAdminUsersParams,
   HealthStatus,
   MyAdminChatThread,
   NotificationReply,
@@ -368,20 +374,28 @@ export const useAdminLogin = <TError = ErrorType<void>,
       return useMutation(getAdminLoginMutationOptions(options));
     }
 
-export const getGetAdminUsersUrl = () => {
+export const getGetAdminUsersUrl = (params?: GetAdminUsersParams,) => {
+  const normalizedParams = new URLSearchParams();
 
+  Object.entries(params || {}).forEach(([key, value]) => {
 
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : value.toString())
+    }
+  });
 
+  const stringifiedParams = normalizedParams.toString();
 
-  return `/api/admin/users`
+  return stringifiedParams.length > 0 ? `/api/admin/users?${stringifiedParams}` : `/api/admin/users`
 }
 
 /**
- * @summary List public profile details for all users
+ * Returns user directory entries. Results can be filtered by a search term or account status.
+ * @summary List and search users for administration
  */
-export const getAdminUsers = async ( options?: RequestInit): Promise<AdminUser[]> => {
+export const getAdminUsers = async (params?: GetAdminUsersParams, options?: RequestInit): Promise<AdminUser[]> => {
 
-  return customFetch<AdminUser[]>(getGetAdminUsersUrl(),
+  return customFetch<AdminUser[]>(getGetAdminUsersUrl(params),
   {
     ...options,
     method: 'GET'
@@ -394,23 +408,23 @@ export const getAdminUsers = async ( options?: RequestInit): Promise<AdminUser[]
 
 
 
-export const getGetAdminUsersQueryKey = () => {
+export const getGetAdminUsersQueryKey = (params?: GetAdminUsersParams,) => {
     return [
-    `/api/admin/users`
+    `/api/admin/users`, ...(params ? [params] : [])
     ] as const;
     }
 
 
-export const getGetAdminUsersQueryOptions = <TData = Awaited<ReturnType<typeof getAdminUsers>>, TError = ErrorType<void>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAdminUsers>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+export const getGetAdminUsersQueryOptions = <TData = Awaited<ReturnType<typeof getAdminUsers>>, TError = ErrorType<void>>(params?: GetAdminUsersParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAdminUsers>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
 
-  const queryKey =  queryOptions?.queryKey ?? getGetAdminUsersQueryKey();
+  const queryKey =  queryOptions?.queryKey ?? getGetAdminUsersQueryKey(params);
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAdminUsers>>> = ({ signal }) => getAdminUsers({ signal, ...requestOptions });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAdminUsers>>> = ({ signal }) => getAdminUsers(params, { signal, ...requestOptions });
 
 
 
@@ -424,15 +438,250 @@ export type GetAdminUsersQueryError = ErrorType<void>
 
 
 /**
- * @summary List public profile details for all users
+ * @summary List and search users for administration
  */
 
 export function useGetAdminUsers<TData = Awaited<ReturnType<typeof getAdminUsers>>, TError = ErrorType<void>>(
-  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAdminUsers>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+ params?: GetAdminUsersParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAdminUsers>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
 
  ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
 
-  const queryOptions = getGetAdminUsersQueryOptions(options)
+  const queryOptions = getGetAdminUsersQueryOptions(params,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+export const getGetAdminUserUrl = (id: string,) => {
+
+
+
+
+  return `/api/admin/users/${id}`
+}
+
+/**
+ * @summary Get detailed information about a user
+ */
+export const getAdminUser = async (id: string, options?: RequestInit): Promise<AdminUserDetail> => {
+
+  return customFetch<AdminUserDetail>(getGetAdminUserUrl(id),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAdminUserQueryKey = (id: string,) => {
+    return [
+    `/api/admin/users/${id}`
+    ] as const;
+    }
+
+
+export const getGetAdminUserQueryOptions = <TData = Awaited<ReturnType<typeof getAdminUser>>, TError = ErrorType<void>>(id: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAdminUser>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAdminUserQueryKey(id);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAdminUser>>> = ({ signal }) => getAdminUser(id, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: !!(id), ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAdminUser>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetAdminUserQueryResult = NonNullable<Awaited<ReturnType<typeof getAdminUser>>>
+export type GetAdminUserQueryError = ErrorType<void>
+
+
+/**
+ * @summary Get detailed information about a user
+ */
+
+export function useGetAdminUser<TData = Awaited<ReturnType<typeof getAdminUser>>, TError = ErrorType<void>>(
+ id: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAdminUser>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetAdminUserQueryOptions(id,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+export const getUpdateAdminUserStatusUrl = (id: string,) => {
+
+
+
+
+  return `/api/admin/users/${id}/status`
+}
+
+/**
+ * Activate, suspend, or ban a user. Suspensions can have an optional expiry date. A suspension without an expiry remains active until the account is restored. Administrator accounts cannot be moderated through this endpoint.
+ * @summary Change a user's account status
+ */
+export const updateAdminUserStatus = async (id: string,
+    adminAccountStatusUpdateInput: AdminAccountStatusUpdateInput, options?: RequestInit): Promise<AdminAccountStatusUpdateResult> => {
+
+  return customFetch<AdminAccountStatusUpdateResult>(getUpdateAdminUserStatusUrl(id),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(
+      adminAccountStatusUpdateInput,)
+  }
+);}
+
+
+
+
+export const getUpdateAdminUserStatusMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateAdminUserStatus>>, TError,{id: string;data: BodyType<AdminAccountStatusUpdateInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateAdminUserStatus>>, TError,{id: string;data: BodyType<AdminAccountStatusUpdateInput>}, TContext> => {
+
+const mutationKey = ['updateAdminUserStatus'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateAdminUserStatus>>, {id: string;data: BodyType<AdminAccountStatusUpdateInput>}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  updateAdminUserStatus(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateAdminUserStatusMutationResult = NonNullable<Awaited<ReturnType<typeof updateAdminUserStatus>>>
+    export type UpdateAdminUserStatusMutationBody = BodyType<AdminAccountStatusUpdateInput>
+    export type UpdateAdminUserStatusMutationError = ErrorType<void>
+
+    /**
+ * @summary Change a user's account status
+ */
+export const useUpdateAdminUserStatus = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateAdminUserStatus>>, TError,{id: string;data: BodyType<AdminAccountStatusUpdateInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof updateAdminUserStatus>>,
+        TError,
+        {id: string;data: BodyType<AdminAccountStatusUpdateInput>},
+        TContext
+      > => {
+      return useMutation(getUpdateAdminUserStatusMutationOptions(options));
+    }
+
+export const getGetAdminAuditLogsUrl = (params?: GetAdminAuditLogsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : value.toString())
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/admin/audit-logs?${stringifiedParams}` : `/api/admin/audit-logs`
+}
+
+/**
+ * Returns administrator activity records, newest first. Results can be filtered by action or affected user and are paginated.
+ * @summary Retrieve administrator audit logs
+ */
+export const getAdminAuditLogs = async (params?: GetAdminAuditLogsParams, options?: RequestInit): Promise<AdminAuditLogsResponse> => {
+
+  return customFetch<AdminAuditLogsResponse>(getGetAdminAuditLogsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAdminAuditLogsQueryKey = (params?: GetAdminAuditLogsParams,) => {
+    return [
+    `/api/admin/audit-logs`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetAdminAuditLogsQueryOptions = <TData = Awaited<ReturnType<typeof getAdminAuditLogs>>, TError = ErrorType<void>>(params?: GetAdminAuditLogsParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAdminAuditLogs>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAdminAuditLogsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAdminAuditLogs>>> = ({ signal }) => getAdminAuditLogs(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAdminAuditLogs>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetAdminAuditLogsQueryResult = NonNullable<Awaited<ReturnType<typeof getAdminAuditLogs>>>
+export type GetAdminAuditLogsQueryError = ErrorType<void>
+
+
+/**
+ * @summary Retrieve administrator audit logs
+ */
+
+export function useGetAdminAuditLogs<TData = Awaited<ReturnType<typeof getAdminAuditLogs>>, TError = ErrorType<void>>(
+ params?: GetAdminAuditLogsParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAdminAuditLogs>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetAdminAuditLogsQueryOptions(params,options)
 
   const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
 
@@ -1037,7 +1286,7 @@ export const getGetAdminChatsUrl = () => {
 }
 
 /**
- * @summary List WhatsChat message deliveries and delivery status
+ * @summary List ChatWeaver message deliveries and delivery status
  */
 export const getAdminChats = async ( options?: RequestInit): Promise<AdminChatThread[]> => {
 
@@ -1084,7 +1333,7 @@ export type GetAdminChatsQueryError = ErrorType<void>
 
 
 /**
- * @summary List WhatsChat message deliveries and delivery status
+ * @summary List ChatWeaver message deliveries and delivery status
  */
 
 export function useGetAdminChats<TData = Awaited<ReturnType<typeof getAdminChats>>, TError = ErrorType<void>>(
@@ -1114,7 +1363,7 @@ export const getSendAdminChatUrl = () => {
 }
 
 /**
- * @summary Send a one-way WhatsChat message to all users or one user
+ * @summary Send a one-way ChatWeaver message to all users or one user
  */
 export const sendAdminChat = async (adminChatInput: AdminChatInput, options?: RequestInit): Promise<AdminChatSendResult> => {
 
@@ -1163,7 +1412,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type SendAdminChatMutationError = ErrorType<void>
 
     /**
- * @summary Send a one-way WhatsChat message to all users or one user
+ * @summary Send a one-way ChatWeaver message to all users or one user
  */
 export const useSendAdminChat = <TError = ErrorType<void>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof sendAdminChat>>, TError,{data: BodyType<AdminChatInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
@@ -1404,7 +1653,7 @@ export const getGetMyAdminChatsUrl = () => {
 }
 
 /**
- * @summary List one-way WhatsChat messages for the signed-in user
+ * @summary List one-way ChatWeaver messages for the signed-in user
  */
 export const getMyAdminChats = async ( options?: RequestInit): Promise<MyAdminChatThread[]> => {
 
@@ -1451,7 +1700,7 @@ export type GetMyAdminChatsQueryError = ErrorType<void>
 
 
 /**
- * @summary List one-way WhatsChat messages for the signed-in user
+ * @summary List one-way ChatWeaver messages for the signed-in user
  */
 
 export function useGetMyAdminChats<TData = Awaited<ReturnType<typeof getMyAdminChats>>, TError = ErrorType<void>>(

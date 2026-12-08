@@ -62,6 +62,100 @@ export interface AdminUser {
   is_admin: boolean;
 }
 
+/**
+ * Current account access status.
+ */
+export type AccountStatus = typeof AccountStatus[keyof typeof AccountStatus];
+
+
+export const AccountStatus = {
+  active: 'active',
+  suspended: 'suspended',
+  banned: 'banned',
+} as const;
+
+export interface AdminUserDetail {
+  id: string;
+  name: string;
+  username: string;
+  email: string;
+  /** @nullable */
+  phone: string | null;
+  /** @nullable */
+  profile_picture: string | null;
+  /** @nullable */
+  bio: string | null;
+  /** @nullable */
+  status: string | null;
+  /** @nullable */
+  last_seen: string | null;
+  /** @nullable */
+  created_at: string | null;
+  /** @nullable */
+  updated_at: string | null;
+  is_admin: boolean;
+  account_status: AccountStatus;
+  /** @nullable */
+  suspended_until: string | null;
+  /** @nullable */
+  suspension_reason: string | null;
+}
+
+export interface AdminAccountStatusUpdateInput {
+  status: AccountStatus;
+  /**
+     * Optional reason for the account status change.
+     * @maxLength 500
+     */
+  reason?: string;
+  /**
+     * Optional future expiry date for a suspension. Omit or use null for an indefinite suspension.
+     * @nullable
+     */
+  suspended_until?: string | null;
+}
+
+export interface AdminAccountStatusUpdateResult {
+  success: boolean;
+  user_id: string;
+  account_status: AccountStatus;
+  /** @nullable */
+  suspended_until: string | null;
+  /** @nullable */
+  suspension_reason: string | null;
+}
+
+export type AdminAuditLogDetails = { [key: string]: unknown };
+
+export interface AdminAuditLog {
+  id: string;
+  admin_username: string;
+  action: string;
+  /** @nullable */
+  target_user_id: string | null;
+  details: AdminAuditLogDetails;
+  created_at: string;
+}
+
+export interface AdminAuditLogsPagination {
+  /** @minimum 1 */
+  page: number;
+  /**
+     * @minimum 1
+     * @maximum 100
+     */
+  limit: number;
+  /** @minimum 0 */
+  total: number;
+  /** @minimum 0 */
+  total_pages: number;
+}
+
+export interface AdminAuditLogsResponse {
+  items: AdminAuditLog[];
+  pagination: AdminAuditLogsPagination;
+}
+
 export type AdminNotificationInputAudience = typeof AdminNotificationInputAudience[keyof typeof AdminNotificationInputAudience];
 
 
@@ -423,4 +517,40 @@ export interface StatusViewResult {
 export interface StatusDeleteResult {
   ok: boolean;
 }
+
+export type GetAdminUsersParams = {
+/**
+ * Search by user name, username, email address, or phone number.
+ * @maxLength 100
+ */
+q?: string;
+/**
+ * Filter users by account status.
+ */
+account_status?: AccountStatus;
+};
+
+export type GetAdminAuditLogsParams = {
+/**
+ * Page number, starting at 1.
+ * @minimum 1
+ */
+page?: number;
+/**
+ * Number of records per page. Maximum is 100.
+ * @minimum 1
+ * @maximum 100
+ */
+limit?: number;
+/**
+ * Filter by an exact audit action.
+ * @maxLength 100
+ */
+action?: string;
+/**
+ * Filter by the affected user's ID.
+ * @maxLength 200
+ */
+target_user_id?: string;
+};
 

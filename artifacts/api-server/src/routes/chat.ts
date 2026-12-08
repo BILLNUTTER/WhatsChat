@@ -13,10 +13,45 @@ import {
   getStorageMode,
   publicUser,
 } from "../lib/mongo";
-import { readSessionUserId } from "../lib/session";
+import {
+  readSessionUserId,
+  requireActiveUser,
+} from "../lib/session";
 import { deleteImageFromImageKit } from "../lib/imagekit";
 
 const router: IRouter = Router();
+
+/*
+ * Enforce account moderation on protected routes.
+ *
+ * Public profile routes remain accessible.
+ * Account deletion remains accessible after email verification.
+ * Unauthenticated requests continue to the existing route handlers.
+ */
+router.use((req, res, next) => {
+  const method = req.method.toUpperCase();
+  const path = req.path;
+
+  const isPublicRoute =
+    method === "GET" &&
+    (
+      path === "/storage-health" ||
+      path === "/users" ||
+      /^\/users\/[^/]+$/.test(path) ||
+      /^\/users\/by-username\/[^/]+$/.test(path)
+    );
+
+  const isAccountDeletion =
+    method === "DELETE" &&
+    /^\/users\/[^/]+$/.test(path);
+
+  if (isPublicRoute || isAccountDeletion) {
+    next();
+    return;
+  }
+
+  return requireActiveUser(req, res, next);
+});
 
 const MESSAGE_LIFETIME_MS = 72 * 60 * 60 * 1000;
 const MEDIA_READ_LIFETIME_MS = 12 * 60 * 60 * 1000;
@@ -30,8 +65,9 @@ const iso = (value: unknown) => asDate(value).toISOString();
 const phoneNumberPattern = /(?:\+?\d[\d\s().-]{5,}\d)/g;
 
 function containsPhoneNumber(content: string) {
-  return [...content.matchAll(phoneNumberPattern)]
-    .some(match => match[0].replace(/\D/g, "").length >= 7);
+  return [...content.matchAll(phoneNumberPattern)].some(
+    (match) => match[0].replace(/\D/g, "").length >= 7,
+  );
 }
 
 function userShape(input: Record<string, unknown>, id: string) {
@@ -134,7 +170,8 @@ async function deleteMessagesAndMedia(
   db: Database,
   filter: Document,
 ): Promise<void> {
-  const messages = await db.collection("messages")
+  const messages = await db
+    .collection("messages")
     .find(filter)
     .project({ id: 1, media_id: 1 })
     .toArray();
@@ -146,7 +183,7 @@ async function deleteMessagesAndMedia(
   }
 
   if (messages.length > 0) {
-    const messageIds = messages.map(message => String(message.id));
+    const messageIds = messages.map((message) => String(message.id));
 
     await db.collection("messages").deleteMany({
       id: { $in: messageIds },
@@ -201,7 +238,11 @@ async function hideMessageForUser(
  */
 router.get("/storage-health", async (_req, res) => {
   const mode = await getStorageMode();
-  res.json({ mode, available: Boolean(await getMongoDb()) });
+
+  res.json({
+    mode,
+    available: Boolean(await getMongoDb()),
+  });
 });
 
 /*
@@ -209,9 +250,15 @@ router.get("/storage-health", async (_req, res) => {
  */
 router.get("/users/:id", async (req, res) => {
   const db = await getMongoDb();
-  if (!db) return res.status(503).json({ error: "MongoDB unavailable" });
 
-  const user = await db.collection("users").findOne({ id: req.params.id });
+  if (!db) {
+    return res.status(503).json({ error: "MongoDB unavailable" });
+  }
+
+  const user = await db.collection("users").findOne({
+    id: req.params.id,
+  });
+
   return res.json(publicUser(user));
 });
 
@@ -224,6 +271,7 @@ router.get("/users/by-username/:username", async (req, res): Promise<void> => {
   }
 
   const username = String(req.params.username ?? "").trim().toLowerCase();
+
   const user = await db.collection("users").findOne({ username });
 
   if (!user) {
@@ -233,34 +281,48 @@ router.get("/users/by-username/:username", async (req, res): Promise<void> => {
 
   const safe = publicUser(user);
 
-  res.json(GetPublicProfileByUsernameResponse.parse({
-    ...safe,
-    last_seen: safe?.last_seen ?? user.created_at ?? now(),
-    created_at: user.created_at ?? now(),
-  }));
+  res.json(
+    GetPublicProfileByUsernameResponse.parse({
+      ...safe,
+      last_seen: safe?.last_seen ?? user.created_at ?? now(),
+      created_at: user.created_at ?? now(),
+    }),
+  );
 });
 
 router.get("/users", async (req, res) => {
   const db = await getMongoDb();
-  if (!db) return res.status(503).json({ error: "MongoDB unavailable" });
 
-  const ids = typeof req.query.ids === "string"
-    ? req.query.ids.split(",").filter(Boolean)
-    : [];
+  if (!db) {
+    return res.status(503).json({ error: "MongoDB unavailable" });
+  }
 
-  const query = typeof req.query.q === "string" ? req.query.q.trim() : "";
+  const ids =
+    typeof req.query.ids === "string"
+      ? req.query.ids.split(",").filter(Boolean)
+      : [];
 
-  const exclude = typeof req.query.exclude === "string"
-    ? req.query.exclude.split(",").filter(Boolean)
-    : [];
+  const query =
+    typeof req.query.q === "string" ? req.query.q.trim() : "";
+
+  const exclude =
+    typeof req.query.exclude === "string"
+      ? req.query.exclude.split(",").filter(Boolean)
+      : [];
 
   const escapedQuery = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
   const filter: Document = {};
 
-  if (ids.length) filter.id = { $in: ids };
+  if (ids.length) {
+    filter.id = { $in: ids };
+  }
 
   if (exclude.length) {
-    filter.id = { ...(filter.id ?? {}), $nin: exclude };
+    filter.id = {
+      ...(filter.id ?? {}),
+      $nin: exclude,
+    };
   }
 
   if (query.length > 0) {
@@ -270,7 +332,8 @@ router.get("/users", async (req, res) => {
     ];
   }
 
-  const users = await db.collection("users")
+  const users = await db
+    .collection("users")
     .find(filter)
     .sort({ name: 1 })
     .limit(query ? 200 : 60)
@@ -281,7 +344,10 @@ router.get("/users", async (req, res) => {
 
 router.post("/users", async (req, res) => {
   const db = await getMongoDb();
-  if (!db) return res.status(503).json({ error: "MongoDB unavailable" });
+
+  if (!db) {
+    return res.status(503).json({ error: "MongoDB unavailable" });
+  }
 
   const input = req.body as Record<string, unknown>;
   const id = String(input.id ?? randomUUID());
@@ -320,7 +386,10 @@ router.patch("/users/:id", async (req, res) => {
   }
 
   const db = await getMongoDb();
-  if (!db) return res.status(503).json({ error: "MongoDB unavailable" });
+
+  if (!db) {
+    return res.status(503).json({ error: "MongoDB unavailable" });
+  }
 
   const input = req.body as Record<string, unknown>;
   const update: Record<string, unknown> = {};
@@ -333,7 +402,9 @@ router.patch("/users/:id", async (req, res) => {
     "cover_photo",
     "last_seen",
   ]) {
-    if (field in input) update[field] = input[field];
+    if (field in input) {
+      update[field] = input[field];
+    }
   }
 
   if ("username" in update) {
@@ -341,7 +412,8 @@ router.patch("/users/:id", async (req, res) => {
 
     if (!/^[a-z0-9_]{3,}$/.test(username)) {
       return res.status(400).json({
-        error: "Username must be at least 3 characters and use lowercase letters, numbers, or underscores.",
+        error:
+          "Username must be at least 3 characters and use lowercase letters, numbers, or underscores.",
       });
     }
 
@@ -374,7 +446,9 @@ router.patch("/users/:id", async (req, res) => {
   );
 
   return res.json(
-    publicUser(await db.collection("users").findOne({ id: req.params.id })),
+    publicUser(
+      await db.collection("users").findOne({ id: req.params.id }),
+    ),
   );
 });
 
@@ -391,14 +465,17 @@ router.delete("/users/:id", async (req, res) => {
   }
 
   const db = await getMongoDb();
-  if (!db) return res.status(503).json({ error: "MongoDB unavailable" });
 
-  const authorization = await db.collection(
-    "account_deletion_authorizations",
-  ).deleteOne({
-    user_id: userId,
-    expires_at: { $gt: now() },
-  });
+  if (!db) {
+    return res.status(503).json({ error: "MongoDB unavailable" });
+  }
+
+  const authorization = await db
+    .collection("account_deletion_authorizations")
+    .deleteOne({
+      user_id: userId,
+      expires_at: { $gt: now() },
+    });
 
   if (authorization.deletedCount !== 1) {
     return res.status(403).json({
@@ -406,15 +483,17 @@ router.delete("/users/:id", async (req, res) => {
     });
   }
 
-  const conversations = await db.collection("conversations")
+  const conversations = await db
+    .collection("conversations")
     .find({ participants: userId })
     .toArray();
 
   const deletedConversationIds: string[] = [];
 
   for (const conversation of conversations) {
-    const participants = (conversation.participants as string[])
-      .filter(id => id !== userId);
+    const participants = (conversation.participants as string[]).filter(
+      (id) => id !== userId,
+    );
 
     if (participants.length === 0) {
       deletedConversationIds.push(String(conversation.id));
@@ -473,25 +552,32 @@ router.get("/conversations", async (req, res) => {
   }
 
   const db = await getMongoDb();
-  if (!db) return res.status(503).json({ error: "MongoDB unavailable" });
+
+  if (!db) {
+    return res.status(503).json({ error: "MongoDB unavailable" });
+  }
 
   const archivedOnly = req.query.archived === "true";
   const cutoff = new Date(Date.now() - MESSAGE_LIFETIME_MS);
   const cutoffIso = cutoff.toISOString();
 
-  const conversations = await db.collection("conversations").find({
-    participants: userId,
-    deleted_by: { $nin: [userId] },
-    ...(archivedOnly
-      ? { archived_by: userId }
-      : { archived_by: { $nin: [userId] } }),
-    $or: [
-      { updated_at: { $gt: cutoff } },
-      { updated_at: { $gt: cutoffIso } },
-      { last_message_at: { $gt: cutoff } },
-      { last_message_at: { $gt: cutoffIso } },
-    ],
-  }).sort({ last_message_at: -1, updated_at: -1 }).toArray();
+  const conversations = await db
+    .collection("conversations")
+    .find({
+      participants: userId,
+      deleted_by: { $nin: [userId] },
+      ...(archivedOnly
+        ? { archived_by: userId }
+        : { archived_by: { $nin: [userId] } }),
+      $or: [
+        { updated_at: { $gt: cutoff } },
+        { updated_at: { $gt: cutoffIso } },
+        { last_message_at: { $gt: cutoff } },
+        { last_message_at: { $gt: cutoffIso } },
+      ],
+    })
+    .sort({ last_message_at: -1, updated_at: -1 })
+    .toArray();
 
   return res.json(conversations.map(cleanDocument));
 });
@@ -507,9 +593,13 @@ router.post("/conversations", async (req, res) => {
   }
 
   const db = await getMongoDb();
-  if (!db) return res.status(503).json({ error: "MongoDB unavailable" });
+
+  if (!db) {
+    return res.status(503).json({ error: "MongoDB unavailable" });
+  }
 
   const input = req.body as Record<string, unknown>;
+
   const participants = Array.isArray(input.participants)
     ? [...new Set(input.participants.map(String))]
     : [];
@@ -556,7 +646,10 @@ router.patch("/conversations/:id", async (req, res) => {
   }
 
   const db = await getMongoDb();
-  if (!db) return res.status(503).json({ error: "MongoDB unavailable" });
+
+  if (!db) {
+    return res.status(503).json({ error: "MongoDB unavailable" });
+  }
 
   const conversation = await getAuthorizedConversation(
     db,
@@ -581,17 +674,21 @@ router.patch("/conversations/:id", async (req, res) => {
     "invite_token",
     "disappearing_messages",
   ]) {
-    if (field in input) update[field] = input[field];
+    if (field in input) {
+      update[field] = input[field];
+    }
   }
 
   if ("unread_by" in update) {
     if (!Array.isArray(update.unread_by)) {
-      return res.status(400).json({ error: "Invalid conversation update." });
+      return res.status(400).json({
+        error: "Invalid conversation update.",
+      });
     }
 
-    update.unread_by = [...new Set(
-      (update.unread_by as unknown[]).map(String),
-    )];
+    update.unread_by = [
+      ...new Set((update.unread_by as unknown[]).map(String)),
+    ];
   }
 
   update.updated_at = now();
@@ -625,7 +722,10 @@ router.post("/conversations/:id/archive", async (req, res) => {
   }
 
   const db = await getMongoDb();
-  if (!db) return res.status(503).json({ error: "MongoDB unavailable" });
+
+  if (!db) {
+    return res.status(503).json({ error: "MongoDB unavailable" });
+  }
 
   const result = await db.collection("conversations").updateOne(
     {
@@ -657,7 +757,10 @@ router.post("/conversations/:id/unarchive", async (req, res) => {
   }
 
   const db = await getMongoDb();
-  if (!db) return res.status(503).json({ error: "MongoDB unavailable" });
+
+  if (!db) {
+    return res.status(503).json({ error: "MongoDB unavailable" });
+  }
 
   const result = await db.collection("conversations").updateOne(
     {
@@ -666,8 +769,7 @@ router.post("/conversations/:id/unarchive", async (req, res) => {
       deleted_by: { $nin: [userId] },
     },
     {
-      // MongoDB $pull uses a condition to match the array element.
-      $pull: { archived_by: { $in: [userId] } } as any,
+      $pull: { archived_by: userId } as any,
       $set: { updated_at: now() },
     },
   );
@@ -691,7 +793,10 @@ router.delete("/conversations/:id", async (req, res) => {
   }
 
   const db = await getMongoDb();
-  if (!db) return res.status(503).json({ error: "MongoDB unavailable" });
+
+  if (!db) {
+    return res.status(503).json({ error: "MongoDB unavailable" });
+  }
 
   const result = await db.collection("conversations").updateOne(
     {
@@ -701,7 +806,7 @@ router.delete("/conversations/:id", async (req, res) => {
     },
     {
       $addToSet: { deleted_by: userId },
-      $pull: { archived_by: { $in: [userId] } } as any,
+      $pull: { archived_by: userId } as any,
       $set: { updated_at: now() },
     },
   );
@@ -735,7 +840,10 @@ router.post("/conversations/:id/read-status", async (req, res) => {
   }
 
   const db = await getMongoDb();
-  if (!db) return res.status(503).json({ error: "MongoDB unavailable" });
+
+  if (!db) {
+    return res.status(503).json({ error: "MongoDB unavailable" });
+  }
 
   const conversation = await getAuthorizedConversation(
     db,
@@ -749,14 +857,18 @@ router.post("/conversations/:id/read-status", async (req, res) => {
 
   if (isRead) {
     await db.collection("conversations").updateOne(
-      { id: req.params.id, participants: userId },
       {
-        $pull: { unread_by: { $in: [userId] } } as any,
+        id: req.params.id,
+        participants: userId,
+      },
+      {
+        $pull: { unread_by: userId } as any,
         $set: { updated_at: now() },
       },
     );
 
-    const incomingMessages = await db.collection("messages")
+    const incomingMessages = await db
+      .collection("messages")
       .find({
         conversation_id: req.params.id,
         sender_id: { $ne: userId },
@@ -765,7 +877,9 @@ router.post("/conversations/:id/read-status", async (req, res) => {
       .project({ id: 1 })
       .toArray();
 
-    const messageIds = incomingMessages.map(message => String(message.id));
+    const messageIds = incomingMessages.map((message) =>
+      String(message.id),
+    );
 
     if (messageIds.length > 0) {
       await db.collection("messages").updateMany(
@@ -778,7 +892,10 @@ router.post("/conversations/:id/read-status", async (req, res) => {
     }
   } else {
     await db.collection("conversations").updateOne(
-      { id: req.params.id, participants: userId },
+      {
+        id: req.params.id,
+        participants: userId,
+      },
       {
         $addToSet: { unread_by: userId },
         $set: { updated_at: now() },
@@ -786,7 +903,10 @@ router.post("/conversations/:id/read-status", async (req, res) => {
     );
   }
 
-  return res.json({ success: true, read: isRead });
+  return res.json({
+    success: true,
+    read: isRead,
+  });
 });
 
 /*
@@ -801,7 +921,10 @@ router.post("/conversations/:id/clear", async (req, res) => {
   }
 
   const db = await getMongoDb();
-  if (!db) return res.status(503).json({ error: "MongoDB unavailable" });
+
+  if (!db) {
+    return res.status(503).json({ error: "MongoDB unavailable" });
+  }
 
   const conversationId = String(req.params.id);
 
@@ -815,7 +938,8 @@ router.post("/conversations/:id/clear", async (req, res) => {
     return res.status(403).json({ error: "Chat access denied." });
   }
 
-  const existingMessages = await db.collection("messages")
+  const existingMessages = await db
+    .collection("messages")
     .find({ conversation_id: conversationId })
     .project({ id: 1 })
     .toArray();
@@ -824,6 +948,7 @@ router.post("/conversations/:id/clear", async (req, res) => {
 
   for (const message of existingMessages) {
     const messageId = String(message.id);
+
     if (!messageId) continue;
 
     const result = await db.collection("user_deleted_messages").updateOne(
@@ -842,7 +967,9 @@ router.post("/conversations/:id/clear", async (req, res) => {
       { upsert: true },
     );
 
-    if (result.upsertedCount > 0) hiddenCount += 1;
+    if (result.upsertedCount > 0) {
+      hiddenCount += 1;
+    }
   }
 
   return res.json({
@@ -869,7 +996,8 @@ router.get("/messages/unread-counts", async (req, res): Promise<void> => {
     return;
   }
 
-  const conversations = await db.collection("conversations")
+  const conversations = await db
+    .collection("conversations")
     .find({
       participants: userId,
       deleted_by: { $nin: [userId] },
@@ -877,7 +1005,7 @@ router.get("/messages/unread-counts", async (req, res): Promise<void> => {
     .project({ id: 1 })
     .toArray();
 
-  const conversationIds = conversations.map(conversation =>
+  const conversationIds = conversations.map((conversation) =>
     String(conversation.id),
   );
 
@@ -886,29 +1014,39 @@ router.get("/messages/unread-counts", async (req, res): Promise<void> => {
     return;
   }
 
-  const counts = await db.collection("messages").aggregate([
-    {
-      $match: {
-        conversation_id: { $in: conversationIds },
-        sender_id: { $ne: userId },
-        read_by: { $nin: [userId] },
-        $or: [
-          { expires_at: { $gt: new Date() } },
-          { expires_at: { $gt: new Date().toISOString() } },
-          { expires_at: { $exists: false } },
-          { expires_at: null },
-        ],
+  const counts = await db
+    .collection("messages")
+    .aggregate([
+      {
+        $match: {
+          conversation_id: { $in: conversationIds },
+          sender_id: { $ne: userId },
+          read_by: { $nin: [userId] },
+          $or: [
+            { expires_at: { $gt: new Date() } },
+            { expires_at: { $gt: new Date().toISOString() } },
+            { expires_at: { $exists: false } },
+            { expires_at: null },
+          ],
+        },
       },
-    },
-    { $group: { _id: "$conversation_id", count: { $sum: 1 } } },
-  ]).toArray();
+      {
+        $group: {
+          _id: "$conversation_id",
+          count: { $sum: 1 },
+        },
+      },
+    ])
+    .toArray();
 
-  res.json(GetUnreadMessageCountsResponse.parse(
-    counts.map(count => ({
-      conversation_id: String(count._id),
-      count: Number(count.count),
-    })),
-  ));
+  res.json(
+    GetUnreadMessageCountsResponse.parse(
+      counts.map((count) => ({
+        conversation_id: String(count._id),
+        count: Number(count.count),
+      })),
+    ),
+  );
 });
 
 /*
@@ -922,7 +1060,10 @@ router.get("/messages", async (req, res) => {
   }
 
   const db = await getMongoDb();
-  if (!db) return res.status(503).json({ error: "MongoDB unavailable" });
+
+  if (!db) {
+    return res.status(503).json({ error: "MongoDB unavailable" });
+  }
 
   const conversationId = String(req.query.conversationId ?? "");
 
@@ -940,7 +1081,8 @@ router.get("/messages", async (req, res) => {
     return res.status(403).json({ error: "Chat access denied." });
   }
 
-  const hiddenRecords = await db.collection("user_deleted_messages")
+  const hiddenRecords = await db
+    .collection("user_deleted_messages")
     .find({
       user_id: userId,
       conversation_id: conversationId,
@@ -948,7 +1090,7 @@ router.get("/messages", async (req, res) => {
     .project({ message_id: 1 })
     .toArray();
 
-  const hiddenMessageIds = hiddenRecords.map(record =>
+  const hiddenMessageIds = hiddenRecords.map((record) =>
     String(record.message_id),
   );
 
@@ -968,7 +1110,8 @@ router.get("/messages", async (req, res) => {
     filter.id = { $nin: hiddenMessageIds };
   }
 
-  const messages = await db.collection("messages")
+  const messages = await db
+    .collection("messages")
     .find(filter)
     .sort({ created_at: 1 })
     .toArray();
@@ -987,7 +1130,10 @@ router.post("/messages/:id/hide", async (req, res) => {
   }
 
   const db = await getMongoDb();
-  if (!db) return res.status(503).json({ error: "MongoDB unavailable" });
+
+  if (!db) {
+    return res.status(503).json({ error: "MongoDB unavailable" });
+  }
 
   const messageId = String(req.params.id);
 
@@ -1034,7 +1180,10 @@ router.post("/messages", async (req, res) => {
   }
 
   const db = await getMongoDb();
-  if (!db) return res.status(503).json({ error: "MongoDB unavailable" });
+
+  if (!db) {
+    return res.status(503).json({ error: "MongoDB unavailable" });
+  }
 
   const input = req.body as Record<string, unknown>;
   const conversationId = String(input.conversation_id ?? "");
@@ -1065,7 +1214,9 @@ router.post("/messages", async (req, res) => {
   }
 
   const createdAt = now();
-  const expiresAt = new Date(createdAt.getTime() + MESSAGE_LIFETIME_MS);
+  const expiresAt = new Date(
+    createdAt.getTime() + MESSAGE_LIFETIME_MS,
+  );
 
   let mediaId: string | null = null;
   let mediaType: string | null = null;
@@ -1088,25 +1239,37 @@ router.post("/messages", async (req, res) => {
     if (imageKitAsset) {
       const size = Number(imageKitAsset.size);
 
-      if (!Number.isSafeInteger(size) || size <= 0 || size > MAX_MEDIA_SIZE) {
-        return res.status(400).json({ error: "Invalid attachment size." });
+      if (
+        !Number.isSafeInteger(size) ||
+        size <= 0 ||
+        size > MAX_MEDIA_SIZE
+      ) {
+        return res.status(400).json({
+          error: "Invalid attachment size.",
+        });
       }
 
       if (
         isNaN(new Date(imageKitAsset.expires_at).getTime()) ||
         new Date(imageKitAsset.expires_at).getTime() <= Date.now()
       ) {
-        return res.status(400).json({ error: "Attachment has expired." });
+        return res.status(400).json({
+          error: "Attachment has expired.",
+        });
       }
 
       mediaId = candidateId;
       mediaType = "image";
       mediaName = String(imageKitAsset.file_name ?? "attachment");
-      mediaMimeType = String(imageKitAsset.mime_type ?? "image/jpeg");
+      mediaMimeType = String(
+        imageKitAsset.mime_type ?? "image/jpeg",
+      );
       mediaSize = size;
     } else {
       if (!ObjectId.isValid(candidateId)) {
-        return res.status(400).json({ error: "Invalid attachment." });
+        return res.status(400).json({
+          error: "Invalid attachment.",
+        });
       }
 
       const fileId = new ObjectId(candidateId);
@@ -1118,21 +1281,32 @@ router.post("/messages", async (req, res) => {
       });
 
       if (!gridFsFile) {
-        return res.status(400).json({ error: "Attachment not found." });
+        return res.status(400).json({
+          error: "Attachment not found.",
+        });
       }
 
       const size = Number(gridFsFile.length);
 
-      if (!Number.isSafeInteger(size) || size <= 0 || size > MAX_MEDIA_SIZE) {
-        return res.status(400).json({ error: "Invalid attachment size." });
+      if (
+        !Number.isSafeInteger(size) ||
+        size <= 0 ||
+        size > MAX_MEDIA_SIZE
+      ) {
+        return res.status(400).json({
+          error: "Invalid attachment size.",
+        });
       }
 
       const mime = String(
-        gridFsFile.metadata?.mime_type ?? "application/octet-stream",
+        gridFsFile.metadata?.mime_type ??
+          "application/octet-stream",
       );
 
       mediaId = candidateId;
-      mediaType = String(gridFsFile.metadata?.media_type ?? "document");
+      mediaType = String(
+        gridFsFile.metadata?.media_type ?? "document",
+      );
       mediaName = String(gridFsFile.filename ?? "attachment");
       mediaMimeType = mime;
       mediaSize = size;
@@ -1178,7 +1352,11 @@ router.post("/messages", async (req, res) => {
         },
       },
     );
-  } else if (gridFsFile && mediaId && ObjectId.isValid(mediaId)) {
+  } else if (
+    gridFsFile &&
+    mediaId &&
+    ObjectId.isValid(mediaId)
+  ) {
     await db.collection("media.files").updateOne(
       { _id: new ObjectId(mediaId) },
       {
@@ -1191,8 +1369,9 @@ router.post("/messages", async (req, res) => {
   }
 
   // A new message clears the recipient's archived state.
-  const recipientIds = (conversation.participants as string[])
-    .filter(id => id !== userId);
+  const recipientIds = (conversation.participants as string[]).filter(
+    (id) => id !== userId,
+  );
 
   if (recipientIds.length > 0) {
     await db.collection("conversations").updateOne(
@@ -1204,6 +1383,17 @@ router.post("/messages", async (req, res) => {
         $addToSet: {
           unread_by: { $each: recipientIds },
         },
+        $set: {
+          last_message: content.trim() || "Attachment",
+          last_message_at: createdAt.toISOString(),
+          updated_at: createdAt.toISOString(),
+        },
+      },
+    );
+  } else {
+    await db.collection("conversations").updateOne(
+      { id: conversationId },
+      {
         $set: {
           last_message: content.trim() || "Attachment",
           last_message_at: createdAt.toISOString(),
@@ -1227,7 +1417,10 @@ router.patch("/messages/:id", async (req, res) => {
   }
 
   const db = await getMongoDb();
-  if (!db) return res.status(503).json({ error: "MongoDB unavailable" });
+
+  if (!db) {
+    return res.status(503).json({ error: "MongoDB unavailable" });
+  }
 
   const message = await db.collection("messages").findOne({
     id: req.params.id,
@@ -1248,6 +1441,7 @@ router.patch("/messages/:id", async (req, res) => {
   }
 
   const input = req.body as Record<string, unknown>;
+
   const update: Record<string, unknown> = {
     updated_at: now().toISOString(),
   };
@@ -1258,7 +1452,9 @@ router.patch("/messages/:id", async (req, res) => {
       : [];
 
     if (!requestedReaders.includes(userId)) {
-      return res.status(400).json({ error: "Invalid read receipt." });
+      return res.status(400).json({
+        error: "Invalid read receipt.",
+      });
     }
 
     const existingReaders = Array.isArray(message.read_by)
@@ -1275,7 +1471,7 @@ router.patch("/messages/:id", async (req, res) => {
 
     const allParticipantsRead =
       participants.length > 0 &&
-      participants.every(id => readers.includes(id));
+      participants.every((id) => readers.includes(id));
 
     if (
       allParticipantsRead &&
@@ -1336,7 +1532,8 @@ router.patch("/messages/:id", async (req, res) => {
       });
     }
 
-    const content = input.content == null ? null : String(input.content);
+    const content =
+      input.content == null ? null : String(input.content);
 
     if (content && containsPhoneNumber(content)) {
       return res.status(400).json({
@@ -1345,7 +1542,9 @@ router.patch("/messages/:id", async (req, res) => {
     }
 
     update.content = content;
-    update.is_edited = Boolean(input.is_edited ?? message.is_edited);
+    update.is_edited = Boolean(
+      input.is_edited ?? message.is_edited,
+    );
 
     if (content === null) {
       if (message.media_id) {

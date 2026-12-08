@@ -73,8 +73,18 @@ export const AdminLoginResponse = zod.object({
 
 
 /**
- * @summary List public profile details for all users
+ * Returns user directory entries. Results can be filtered by a search term or account status.
+ * @summary List and search users for administration
  */
+export const getAdminUsersQueryQMax = 100;
+
+
+
+export const GetAdminUsersQueryParams = zod.object({
+  "q": zod.coerce.string().max(getAdminUsersQueryQMax).optional().describe('Search by user name, username, email address, or phone number.'),
+  "account_status": zod.enum(['active', 'suspended', 'banned']).optional().describe('Filter users by account status.')
+})
+
 export const GetAdminUsersResponseItem = zod.object({
   "id": zod.string(),
   "name": zod.string(),
@@ -86,6 +96,108 @@ export const GetAdminUsersResponseItem = zod.object({
   "is_admin": zod.boolean()
 })
 export const GetAdminUsersResponse = zod.array(GetAdminUsersResponseItem)
+
+
+/**
+ * @summary Get detailed information about a user
+ */
+export const GetAdminUserParams = zod.object({
+  "id": zod.coerce.string().describe('User ID')
+})
+
+export const GetAdminUserResponse = zod.object({
+  "id": zod.string(),
+  "name": zod.string(),
+  "username": zod.string(),
+  "email": zod.string(),
+  "phone": zod.string().nullable(),
+  "profile_picture": zod.string().nullable(),
+  "bio": zod.string().nullable(),
+  "status": zod.string().nullable(),
+  "last_seen": zod.coerce.date().nullable(),
+  "created_at": zod.coerce.date().nullable(),
+  "updated_at": zod.coerce.date().nullable(),
+  "is_admin": zod.boolean(),
+  "account_status": zod.enum(['active', 'suspended', 'banned']).describe('Current account access status.'),
+  "suspended_until": zod.coerce.date().nullable(),
+  "suspension_reason": zod.string().nullable()
+})
+
+
+/**
+ * Activate, suspend, or ban a user. Suspensions can have an optional expiry date. A suspension without an expiry remains active until the account is restored. Administrator accounts cannot be moderated through this endpoint.
+ * @summary Change a user's account status
+ */
+export const UpdateAdminUserStatusParams = zod.object({
+  "id": zod.coerce.string().describe('User ID')
+})
+
+export const updateAdminUserStatusBodyReasonMax = 500;
+
+
+
+export const UpdateAdminUserStatusBody = zod.object({
+  "status": zod.enum(['active', 'suspended', 'banned']).describe('Current account access status.'),
+  "reason": zod.string().max(updateAdminUserStatusBodyReasonMax).optional().describe('Optional reason for the account status change.'),
+  "suspended_until": zod.coerce.date().nullish().describe('Optional future expiry date for a suspension. Omit or use null for an indefinite suspension.')
+})
+
+export const UpdateAdminUserStatusResponse = zod.object({
+  "success": zod.boolean(),
+  "user_id": zod.string(),
+  "account_status": zod.enum(['active', 'suspended', 'banned']).describe('Current account access status.'),
+  "suspended_until": zod.coerce.date().nullable(),
+  "suspension_reason": zod.string().nullable()
+})
+
+
+/**
+ * Returns administrator activity records, newest first. Results can be filtered by action or affected user and are paginated.
+ * @summary Retrieve administrator audit logs
+ */
+export const getAdminAuditLogsQueryPageDefault = 1;
+
+export const getAdminAuditLogsQueryLimitDefault = 20;
+export const getAdminAuditLogsQueryLimitMax = 100;
+
+export const getAdminAuditLogsQueryActionMax = 100;
+
+export const getAdminAuditLogsQueryTargetUserIdMax = 200;
+
+
+
+export const GetAdminAuditLogsQueryParams = zod.object({
+  "page": zod.coerce.number().min(1).default(getAdminAuditLogsQueryPageDefault).describe('Page number, starting at 1.'),
+  "limit": zod.coerce.number().min(1).max(getAdminAuditLogsQueryLimitMax).default(getAdminAuditLogsQueryLimitDefault).describe('Number of records per page. Maximum is 100.'),
+  "action": zod.coerce.string().max(getAdminAuditLogsQueryActionMax).optional().describe('Filter by an exact audit action.'),
+  "target_user_id": zod.coerce.string().max(getAdminAuditLogsQueryTargetUserIdMax).optional().describe('Filter by the affected user\'s ID.')
+})
+
+
+export const getAdminAuditLogsResponsePaginationLimitMax = 100;
+
+export const getAdminAuditLogsResponsePaginationTotalMin = 0;
+
+export const getAdminAuditLogsResponsePaginationTotalPagesMin = 0;
+
+
+
+export const GetAdminAuditLogsResponse = zod.object({
+  "items": zod.array(zod.object({
+  "id": zod.string(),
+  "admin_username": zod.string(),
+  "action": zod.string(),
+  "target_user_id": zod.string().nullable(),
+  "details": zod.record(zod.string(), zod.unknown()),
+  "created_at": zod.coerce.date()
+})),
+  "pagination": zod.object({
+  "page": zod.number().min(1),
+  "limit": zod.number().min(1).max(getAdminAuditLogsResponsePaginationLimitMax),
+  "total": zod.number().min(getAdminAuditLogsResponsePaginationTotalMin),
+  "total_pages": zod.number().min(getAdminAuditLogsResponsePaginationTotalPagesMin)
+})
+})
 
 
 /**
@@ -222,7 +334,7 @@ export const AcceptFriendRequestResponse = zod.object({
 
 
 /**
- * @summary List WhatsChat message deliveries and delivery status
+ * @summary List ChatWeaver message deliveries and delivery status
  */
 export const getAdminChatsResponseUnreadForAdminMin = 0;
 
@@ -250,7 +362,7 @@ export const GetAdminChatsResponse = zod.array(GetAdminChatsResponseItem)
 
 
 /**
- * @summary Send a one-way WhatsChat message to all users or one user
+ * @summary Send a one-way ChatWeaver message to all users or one user
  */
 
 export const sendAdminChatBodyTitleMax = 120;
@@ -313,7 +425,7 @@ export const MarkAdminChatReadResponse = zod.object({
 
 
 /**
- * @summary List one-way WhatsChat messages for the signed-in user
+ * @summary List one-way ChatWeaver messages for the signed-in user
  */
 export const getMyAdminChatsResponseUnreadCountMin = 0;
 

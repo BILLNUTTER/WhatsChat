@@ -105,9 +105,24 @@ paths:
     get:
       operationId: getAdminUsers
       tags: [admin]
-      summary: List public profile details for all users
+      summary: List and search users for administration
+      description: Returns user directory entries. Results can be filtered by a search term or account status.
       security:
         - bearerAuth: []
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: Search by user name, username, email address, or phone number.
+          schema:
+            type: string
+            maxLength: 100
+        - name: account_status
+          in: query
+          required: false
+          description: Filter users by account status.
+          schema:
+            $ref: "#/components/schemas/AccountStatus"
       responses:
         "200":
           description: User directory for administration
@@ -119,6 +134,127 @@ paths:
                   $ref: "#/components/schemas/AdminUser"
         "401":
           description: Invalid administrator session
+        "503":
+          description: User data is unavailable
+
+  /admin/users/{id}:
+    get:
+      operationId: getAdminUser
+      tags: [admin]
+      summary: Get detailed information about a user
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: User ID
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Detailed user profile for administration
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserDetail"
+        "401":
+          description: Invalid administrator session
+        "404":
+          description: User not found
+        "503":
+          description: User data is unavailable
+
+  /admin/users/{id}/status:
+    patch:
+      operationId: updateAdminUserStatus
+      tags: [admin]
+      summary: Change a user's account status
+      description: Activate, suspend, or ban a user. Suspensions can have an optional expiry date. A suspension without an expiry remains active until the account is restored. Administrator accounts cannot be moderated through this endpoint.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: User ID
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminAccountStatusUpdateInput"
+      responses:
+        "200":
+          description: Account status updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminAccountStatusUpdateResult"
+        "400":
+          description: Invalid account status or suspension expiry
+        "401":
+          description: Invalid administrator session
+        "403":
+          description: Administrator accounts cannot be moderated
+        "404":
+          description: User not found
+        "503":
+          description: User data is unavailable
+
+  /admin/audit-logs:
+    get:
+      operationId: getAdminAuditLogs
+      tags: [admin]
+      summary: Retrieve administrator audit logs
+      description: Returns administrator activity records, newest first. Results can be filtered by action or affected user and are paginated.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: page
+          in: query
+          required: false
+          description: Page number, starting at 1.
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          required: false
+          description: Number of records per page. Maximum is 100.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: action
+          in: query
+          required: false
+          description: Filter by an exact audit action.
+          schema:
+            type: string
+            maxLength: 100
+        - name: target_user_id
+          in: query
+          required: false
+          description: Filter by the affected user's ID.
+          schema:
+            type: string
+            maxLength: 200
+      responses:
+        "200":
+          description: Paginated administrator audit logs
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminAuditLogsResponse"
+        "401":
+          description: Invalid administrator session
+        "503":
+          description: Audit logs are unavailable
 
   /admin/notifications:
     post:
@@ -312,7 +448,7 @@ paths:
     get:
       operationId: getAdminChats
       tags: [admin]
-      summary: List WhatsChat message deliveries and delivery status
+      summary: List ChatWeaver message deliveries and delivery status
       security:
         - bearerAuth: []
       responses:
@@ -329,7 +465,7 @@ paths:
     post:
       operationId: sendAdminChat
       tags: [admin]
-      summary: Send a one-way WhatsChat message to all users or one user
+      summary: Send a one-way ChatWeaver message to all users or one user
       security:
         - bearerAuth: []
       requestBody:
@@ -439,12 +575,12 @@ paths:
     get:
       operationId: getMyAdminChats
       tags: [admin-chats]
-      summary: List one-way WhatsChat messages for the signed-in user
+      summary: List one-way ChatWeaver messages for the signed-in user
       security:
         - bearerAuth: []
       responses:
         "200":
-          description: WhatsChat system-message threads
+          description: ChatWeaver system-message threads
           content:
             application/json:
               schema:
@@ -810,6 +946,7 @@ components:
     bearerAuth:
       type: http
       scheme: bearer
+
   schemas:
     HealthStatus:
       type: object
@@ -867,6 +1004,132 @@ components:
         last_seen: { type: string, format: date-time }
         created_at: { type: string, format: date-time }
         is_admin: { type: boolean }
+
+    AccountStatus:
+      type: string
+      enum: [active, suspended, banned]
+      description: Current account access status.
+
+    AdminUserDetail:
+      type: object
+      required:
+        - id
+        - name
+        - username
+        - email
+        - phone
+        - profile_picture
+        - bio
+        - status
+        - last_seen
+        - created_at
+        - updated_at
+        - is_admin
+        - account_status
+        - suspended_until
+        - suspension_reason
+      properties:
+        id: { type: string }
+        name: { type: string }
+        username: { type: string }
+        email: { type: string }
+        phone: { type: ["string", "null"] }
+        profile_picture: { type: ["string", "null"] }
+        bio: { type: ["string", "null"] }
+        status: { type: ["string", "null"] }
+        last_seen: { type: ["string", "null"], format: date-time }
+        created_at: { type: ["string", "null"], format: date-time }
+        updated_at: { type: ["string", "null"], format: date-time }
+        is_admin: { type: boolean }
+        account_status:
+          $ref: "#/components/schemas/AccountStatus"
+        suspended_until: { type: ["string", "null"], format: date-time }
+        suspension_reason: { type: ["string", "null"] }
+
+    AdminAccountStatusUpdateInput:
+      type: object
+      required: [status]
+      properties:
+        status:
+          $ref: "#/components/schemas/AccountStatus"
+        reason:
+          type: string
+          maxLength: 500
+          description: Optional reason for the account status change.
+        suspended_until:
+          type: ["string", "null"]
+          format: date-time
+          description: Optional future expiry date for a suspension. Omit or use null for an indefinite suspension.
+
+    AdminAccountStatusUpdateResult:
+      type: object
+      required:
+        - success
+        - user_id
+        - account_status
+        - suspended_until
+        - suspension_reason
+      properties:
+        success: { type: boolean }
+        user_id: { type: string }
+        account_status:
+          $ref: "#/components/schemas/AccountStatus"
+        suspended_until: { type: ["string", "null"], format: date-time }
+        suspension_reason: { type: ["string", "null"] }
+
+    AdminAuditLog:
+      type: object
+      required:
+        - id
+        - admin_username
+        - action
+        - target_user_id
+        - details
+        - created_at
+      properties:
+        id:
+          type: string
+        admin_username:
+          type: string
+        action:
+          type: string
+        target_user_id:
+          type: ["string", "null"]
+        details:
+          type: object
+          additionalProperties: true
+        created_at:
+          type: string
+          format: date-time
+
+    AdminAuditLogsPagination:
+      type: object
+      required: [page, limit, total, total_pages]
+      properties:
+        page:
+          type: integer
+          minimum: 1
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          minimum: 0
+        total_pages:
+          type: integer
+          minimum: 0
+
+    AdminAuditLogsResponse:
+      type: object
+      required: [items, pagination]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AdminAuditLog"
+        pagination:
+          $ref: "#/components/schemas/AdminAuditLogsPagination"
 
     AdminNotificationInput:
       type: object

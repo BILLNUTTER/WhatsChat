@@ -203,6 +203,7 @@ function profileFromInput(
     profile_picture: null,
     cover_photo: null,
     is_admin: false,
+    account_status: "active",
     status: "Hey there! I am using ChatWeaver.",
     last_seen: timestamp,
     friends: [],
@@ -839,7 +840,7 @@ router.post("/auth/register/resend", async (req, res) => {
   }
 });
 
-// Login: verify credentials and issue a session.
+// Login: verify credentials, check account status, and issue a session.
 router.post("/auth/login", async (req, res) => {
   const db = await getMongoDb();
 
@@ -870,6 +871,9 @@ router.post("/auth/login", async (req, res) => {
         password_hash: 1,
         is_verified: 1,
         last_seen: 1,
+        account_status: 1,
+        suspended_until: 1,
+        suspension_reason: 1,
       },
     },
   );
@@ -881,6 +885,56 @@ router.post("/auth/login", async (req, res) => {
   ) {
     return res.status(401).json({
       error: "Invalid email or password.",
+    });
+  }
+
+  const accountStatus = String(user.account_status ?? "active").toLowerCase();
+
+  if (accountStatus === "banned") {
+    return res.status(403).json({
+      code: "ACCOUNT_BANNED",
+      error: "This account has been banned.",
+      reason: user.suspension_reason || undefined,
+    });
+  }
+
+  if (accountStatus === "suspended") {
+    const suspendedUntil = user.suspended_until
+      ? new Date(user.suspended_until).getTime()
+      : Number.NaN;
+
+    const suspensionIsActive =
+      !Number.isFinite(suspendedUntil) || suspendedUntil > Date.now();
+
+    if (suspensionIsActive) {
+      return res.status(403).json({
+        code: "ACCOUNT_SUSPENDED",
+        error: "This account is temporarily suspended.",
+        suspendedUntil: Number.isFinite(suspendedUntil)
+          ? new Date(suspendedUntil).toISOString()
+          : null,
+        reason: user.suspension_reason || undefined,
+      });
+    }
+
+    // The suspension has expired. Restore the account automatically.
+    await db.collection("users").updateOne(
+      { id: user.id, account_status: "suspended" },
+      {
+        $set: {
+          account_status: "active",
+          updated_at: new Date().toISOString(),
+        },
+        $unset: {
+          suspended_until: "",
+          suspension_reason: "",
+        },
+      },
+    );
+  } else if (accountStatus !== "active") {
+    return res.status(403).json({
+      code: "ACCOUNT_UNAVAILABLE",
+      error: "This account is currently unavailable.",
     });
   }
 
