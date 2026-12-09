@@ -1,4 +1,3 @@
-
 import { useState, useEffect, useRef, type ReactNode } from "react";
 import { useLocation } from "wouter";
 import {
@@ -36,7 +35,10 @@ import {
 } from "@workspace/api-client-react";
 
 import type { MyAdminChatThread } from "@workspace/api-client-react";
-import { isValidProfilePicture } from "@/lib/profile-avatars";
+import {
+  SYSTEM_AVATARS,
+  isValidProfilePicture,
+} from "@/lib/profile-avatars";
 
 import { SidebarChats } from "./sidebar/SidebarChats";
 import { SidebarPeople } from "./sidebar/SidebarPeople";
@@ -1021,7 +1023,7 @@ export function Sidebar({
             setShowAvatarPicker={setShowAvatarPicker}
             profileSaving={profileSaving}
             handleSaveProfile={handleSaveProfile}
-            systemAvatars={[]}
+            systemAvatars={SYSTEM_AVATARS}
             handleShareApp={handleShareApp}
             handleShareProfile={handleShareProfile}
             showDeleteConfirm={showDeleteConfirm}
@@ -1036,6 +1038,7 @@ export function Sidebar({
             handleRequestDeletionCode={handleRequestDeletionCode}
             handleCancelAccountDeletion={handleCancelAccountDeletion}
             handleConfirmAccountDeletion={handleConfirmAccountDeletion}
+            onClose={() => handlePanelChange("chats")}
           />
         )}
       </div>
