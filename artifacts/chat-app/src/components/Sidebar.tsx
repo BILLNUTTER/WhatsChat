@@ -1,3 +1,4 @@
+
 import { useState, useEffect, useRef, type ReactNode } from "react";
 import { useLocation } from "wouter";
 import {
@@ -214,7 +215,7 @@ export function Sidebar({
   useEffect(() => {
     if (!dbUser) return;
 
-    setProfileUsername(dbUser.username);
+    setProfileUsername(dbUser.username ?? "");
     setProfileStatus(dbUser.status ?? "");
     setProfilePicture(dbUser.profile_picture ?? "");
 
@@ -223,7 +224,12 @@ export function Sidebar({
         ? ""
         : dbUser.profile_picture ?? "",
     );
-  }, [dbUser?.id, dbUser?.profile_picture]);
+  }, [
+    dbUser?.id,
+    dbUser?.username,
+    dbUser?.status,
+    dbUser?.profile_picture,
+  ]);
 
   // Clear pending timers when the component unmounts.
   useEffect(() => {
@@ -556,6 +562,14 @@ export function Sidebar({
           description: "You can find them in My Contacts.",
         });
       }
+    } catch (error) {
+      console.warn("Could not send contact request", error);
+
+      toast({
+        title: "Request not sent",
+        description: "Please try again.",
+        variant: "destructive",
+      });
     } finally {
       setAddingId(null);
     }
@@ -579,6 +593,14 @@ export function Sidebar({
           description: "You can now find each other in My Contacts.",
         });
       }
+    } catch (error) {
+      console.warn("Could not accept contact request", error);
+
+      toast({
+        title: "Request not accepted",
+        description: "Please try again.",
+        variant: "destructive",
+      });
     } finally {
       setAddingId(null);
     }
@@ -597,6 +619,14 @@ export function Sidebar({
           variant: "destructive",
         });
       }
+    } catch (error) {
+      console.warn("Could not remove contact request", error);
+
+      toast({
+        title: "Request not removed",
+        description: "Please try again.",
+        variant: "destructive",
+      });
     } finally {
       setAddingId(null);
     }
@@ -611,28 +641,37 @@ export function Sidebar({
 
   // Account deletion.
   const handleRequestDeletionCode = async () => {
+    if (deleteLoading) return;
+
     setDeleteLoading(true);
     setDeleteError("");
 
-    const result = await requestAccountDeletionCode();
+    try {
+      const result = await requestAccountDeletionCode();
 
-    setDeleteLoading(false);
+      if (result.error) {
+        setDeleteError(result.error);
+        return;
+      }
 
-    if (result.error) {
-      setDeleteError(result.error);
-      return;
+      setDeleteCodeSent(true);
+      setDeleteCode("");
+
+      toast({
+        title: "Verification code sent",
+        description: "Check the email address registered to your account.",
+      });
+    } catch (error) {
+      console.warn("Could not request account deletion code", error);
+      setDeleteError("Could not send the verification code. Please try again.");
+    } finally {
+      setDeleteLoading(false);
     }
-
-    setDeleteCodeSent(true);
-    setDeleteCode("");
-
-    toast({
-      title: "Verification code sent",
-      description: "Check the email address registered to your account.",
-    });
   };
 
   const handleConfirmAccountDeletion = async () => {
+    if (deleteLoading) return;
+
     const code = deleteCode.trim();
 
     if (!/^\d{6}$/.test(code)) {
@@ -643,23 +682,28 @@ export function Sidebar({
     setDeleteLoading(true);
     setDeleteError("");
 
-    const result = await confirmAccountDeletion(code);
+    try {
+      const result = await confirmAccountDeletion(code);
 
-    setDeleteLoading(false);
+      if (result.error) {
+        setDeleteError(result.error);
+        return;
+      }
 
-    if (result.error) {
-      setDeleteError(result.error);
-      return;
+      setShowDeleteConfirm(false);
+      setDeleteCodeSent(false);
+      setDeleteCode("");
+
+      toast({
+        title: "Account deleted",
+        description: "Your ChatWeaver account has been permanently deleted.",
+      });
+    } catch (error) {
+      console.warn("Could not confirm account deletion", error);
+      setDeleteError("Could not delete your account. Please try again.");
+    } finally {
+      setDeleteLoading(false);
     }
-
-    setShowDeleteConfirm(false);
-    setDeleteCodeSent(false);
-    setDeleteCode("");
-
-    toast({
-      title: "Account deleted",
-      description: "Your ChatWeaver account has been permanently deleted.",
-    });
   };
 
   const handleCancelAccountDeletion = () => {
@@ -672,7 +716,7 @@ export function Sidebar({
 
   // Profile settings.
   const handleSaveProfile = async () => {
-    if (!user) return;
+    if (!user || profileSaving) return;
 
     const picture = profilePicture.trim() || null;
 

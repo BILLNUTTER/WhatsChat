@@ -1,9 +1,8 @@
 
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import {
   Search,
   X,
-  UserSearch,
   Plus,
   Check,
   Circle,
@@ -191,6 +190,10 @@ export function SidebarChats({
         new Date(right.sortAt).getTime() - new Date(left.sortAt).getTime(),
     );
   }, [conversations, adminChats]);
+
+  // Only normal, non-archived conversations count toward suggestions.
+  // System chats and archived conversations are intentionally excluded.
+  const shouldShowContactSuggestions = conversations.length <= 5;
 
   const chatTime = (iso: string) => {
     const date = new Date(iso);
@@ -762,14 +765,10 @@ export function SidebarChats({
                   </section>
                 )}
 
-                {conversations.length === 0 && (
-                  <div className="md:hidden">
-                    <ContactSuggestions variant="welcome" />
-                  </div>
-                )}
-
-                {conversations.length > 0 && conversations.length < 5 && (
-                  <ContactSuggestions variant="compact" />
+                {shouldShowContactSuggestions && (
+                  <ContactSuggestions
+                    variant={conversations.length === 0 ? "welcome" : "compact"}
+                  />
                 )}
 
                 {chatEntries.length === 0 &&
