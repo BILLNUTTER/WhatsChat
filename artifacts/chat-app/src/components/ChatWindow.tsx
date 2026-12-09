@@ -1,4 +1,3 @@
-
 import { useState, useRef, useEffect } from "react";
 import { createPortal } from "react-dom";
 import { useLocation } from "wouter";
@@ -1302,6 +1301,10 @@ function MessageBubble({
 
   const touchStart = useRef<{ x: number; y: number } | null>(null);
   const swipeHandled = useRef(false);
+  const swipeActive = useRef(false);
+  const swipeDistance = useRef(0);
+  const [swipeOffset, setSwipeOffset] = useState(0);
+  const bubbleRef = useRef<HTMLDivElement>(null);
 
   const isDeleted =
     msg.content === null && msg.is_edited && !msg.media_id;
@@ -1310,11 +1313,21 @@ function MessageBubble({
 
   const updateMenuPosition = () => {
     const trigger = triggerRef.current;
+    const bubble = bubbleRef.current;
     const boundary = boundaryRef.current;
 
-    if (!trigger || !boundary) return;
+    if (!boundary) return;
 
-    const triggerRect = trigger.getBoundingClientRect();
+    // Desktop menus anchor to the dropdown button. On touch devices the
+    // button is hidden, so long-press menus anchor to the message itself.
+    const anchorRect = trigger?.getBoundingClientRect();
+    const bubbleRect = bubble?.getBoundingClientRect();
+    const anchor = anchorRect && anchorRect.width > 0
+      ? anchorRect
+      : bubbleRect;
+
+    if (!anchor) return;
+
     const boundaryRect = boundary.getBoundingClientRect();
 
     const edgePadding = 8;
@@ -1334,7 +1347,7 @@ function MessageBubble({
 
     const left = Math.max(
       minLeft,
-      Math.min(triggerRect.right - width, maxLeft),
+      Math.min(anchor.right - width, maxLeft),
     );
 
     const estimatedHeight =
@@ -1347,8 +1360,8 @@ function MessageBubble({
 
     const maxHeight = availableHeight;
 
-    const belowTop = triggerRect.bottom + 8;
-    const aboveTop = triggerRect.top - estimatedHeight - 8;
+    const belowTop = anchor.bottom + 8;
+    const aboveTop = anchor.top - estimatedHeight - 8;
 
     const fitsBelow =
       belowTop + estimatedHeight <= boundaryRect.bottom - edgePadding;
@@ -1448,6 +1461,9 @@ function MessageBubble({
     };
 
     swipeHandled.current = false;
+    swipeActive.current = false;
+    swipeDistance.current = 0;
+    setSwipeOffset(0);
     clearLongPress();
 
     longPressTimer.current = setTimeout(() => {
@@ -1467,25 +1483,45 @@ function MessageBubble({
     const deltaX = touch.clientX - start.x;
     const deltaY = touch.clientY - start.y;
 
+    // Let vertical movement scroll the conversation naturally. Only claim
+    // the gesture after the finger clearly moves horizontally to the right.
     if (Math.abs(deltaX) > 10 || Math.abs(deltaY) > 10) {
       clearLongPress();
     }
 
-    if (
-      !swipeHandled.current &&
-      deltaX > 65 &&
-      Math.abs(deltaY) < 45 &&
-      !isDeleted
-    ) {
-      swipeHandled.current = true;
+    if (deltaX > 8 && Math.abs(deltaX) > Math.abs(deltaY) * 1.15) {
+      swipeActive.current = true;
+      swipeDistance.current = Math.min(deltaX, 96);
+      setSwipeOffset(swipeDistance.current);
       setActionMenuOpen(false);
-      onHover(null);
-      onReply(msg);
+    } else if (Math.abs(deltaY) > Math.abs(deltaX)) {
+      swipeActive.current = false;
+      swipeDistance.current = 0;
+      setSwipeOffset(0);
     }
   };
 
   const handleTouchEnd = () => {
     clearLongPress();
+
+    if (swipeActive.current && swipeDistance.current >= 64 && !isDeleted) {
+      swipeHandled.current = true;
+      setActionMenuOpen(false);
+      onHover(null);
+      onReply(msg);
+    }
+
+    swipeActive.current = false;
+    swipeDistance.current = 0;
+    setSwipeOffset(0);
+    touchStart.current = null;
+  };
+
+  const handleTouchCancel = () => {
+    clearLongPress();
+    swipeActive.current = false;
+    swipeDistance.current = 0;
+    setSwipeOffset(0);
     touchStart.current = null;
   };
 
@@ -1569,6 +1605,7 @@ function MessageBubble({
       )}
 
       <div
+        ref={bubbleRef}
         className={`
           group relative min-w-0
           max-w-[calc(100%-2.5rem)]
@@ -1578,12 +1615,22 @@ function MessageBubble({
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
-        onTouchCancel={handleTouchEnd}
-        style={{ touchAction: "pan-y" }}
+        onTouchCancel={handleTouchCancel}
+        style={{
+          touchAction: "pan-y",
+          transform: swipeOffset > 0
+            ? `translate3d(${swipeOffset}px, 0, 0)`
+            : "translate3d(0, 0, 0)",
+          transition: swipeActive.current
+            ? "none"
+            : "transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1)",
+          willChange: swipeOffset > 0 ? "transform" : undefined,
+        }}
       >
         {!isDeleted && (
           <div
             className={`
+              hidden md:block
               pointer-events-none absolute -top-3 right-2 z-10
               opacity-0 transition-opacity duration-150
               group-hover:pointer-events-auto
